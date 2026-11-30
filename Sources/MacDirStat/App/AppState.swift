@@ -35,6 +35,9 @@ final class AppState {
     var breadcrumbs: [FileNode] = []
     var sizeMetric: SizeMetric = .allocatedSize
     var showInspector: Bool = true
+    /// How many folder levels the treemap opens on its own.
+    var detailLevel = 3
+    static let detailRange = 1...8
     private(set) var expandedIDs: Set<UInt64> = []
     /// Bumped when part of the tree is replaced in place, so views showing its totals refresh.
     private(set) var treeVersion = 0
@@ -54,9 +57,18 @@ final class AppState {
         return false
     }
 
-    var hasData: Bool {
-        rootNode != nil
+    /// A scanned tree on screen, not the welcome screen over one: what the treemap controls act on.
+    var hasTree: Bool {
+        scanStatus == .completed && treemapRoot != nil
     }
+
+    var canMoreDetail: Bool { hasTree && detailLevel < Self.detailRange.upperBound }
+
+    var canLessDetail: Bool { hasTree && detailLevel > Self.detailRange.lowerBound }
+
+    func moreDetail() { detailLevel = min(detailLevel + 1, Self.detailRange.upperBound) }
+
+    func lessDetail() { detailLevel = max(detailLevel - 1, Self.detailRange.lowerBound) }
 
     var selectedDirectory: FileNode? {
         guard let node = selectedNode else { return nil }

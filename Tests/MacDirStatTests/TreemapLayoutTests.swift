@@ -1,0 +1,227 @@
+import Foundation
+import Testing
+@testable import MacDirStat
+
+private struct SeededGenerator: RandomNumberGenerator {
+    var state: UInt64
+    mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+        return z ^ (z >> 31)
+    }
+}
+
+@Test func squarifyInvariants() {
+    let bounds = TreemapRect(x: 10, y: 20, width: 1200, height: 800)
+    var generator = SeededGenerator(state: 42)
+    for _ in 0..<200 {
+        let count = Int.random(in: 1...500, using: &generator)
+        var sizes = (0..<count).map { _ in Double.random(in: 1...1e9, using: &generator) }
+        sizes.sort(by: >)
+        let total = sizes.reduce(0, +)
+        sizes = sizes.map { $0 / total * bounds.area }
+
+        let rects = TreemapLayoutEngine.squarify(sizes: sizes, in: bounds)
+        #expect(rects.count == count)
+        let eps = 1e-6
+        for (rect, size) in zip(rects, sizes) {
+            #expect(rect.x >= bounds.x - eps && rect.y >= bounds.y - eps)
+            #expect(rect.x + rect.width <= bounds.x + bounds.width + eps)
+            #expect(rect.y + rect.height <= bounds.y + bounds.height + eps)
+            #expect(abs(rect.area - size) <= eps * size)
+        }
+        // Sweep by x so overlap checks stay near-linear.
+        let order = rects.indices.sorted { rects[$0].x < rects[$1].x }
+        for (n, i) in order.enumerated() {
+            for j in order[(n + 1)...] {
+                if rects[j].x >= rects[i].x + rects[i].width { break }
+                let a = rects[i], b = rects[j]
+                let w: Double = min(a.x + a.width, b.x + b.width) - b.x
+                let h: Double = min(a.y + a.height, b.y + b.height) - max(a.y, b.y)
+                #expect(w * h <= eps * bounds.area)
+            }
+        }
+    }
+}
+
+private indirect enum Spec {
+    case file(Int64)
+    case folder([Spec], own: Int64 = 0)
+}
+
+/// Builds a tree from a spec with unique inodes, sizes in both metrics, and aggregates computed.
+private func tree(_ spec: Spec) -> FileNode {
+    var inode: UInt64 = 0
+    func build(_ spec: Spec) -> FileNode {
+        inode += 1
+        switch spec {
+        case .file(let size):
+            return FileNode(inode: inode, name: "f\(inode)", isDirectory: false, ownSize: size, allocatedSize: size)
+        case .folder(let children, let own):
+            let node = FileNode(inode: inode, name: "d\(inode)", isDirectory: true, ownSize: own, allocatedSize: own)
+            for child in children { node.addChild(build(child)) }
+            return node
+        }
+    }
+    let root = build(spec)
+    root.computeAggregates()
+    return root
+}
+
+private let screen = TreemapRect(x: 0, y: 0, width: 1200, height: 800)
+
+private func lay(_ root: FileNode, in bounds: TreemapRect = screen, level: Int = 3,
+                 overrides: [UInt64: Bool] = [:]) -> [TreemapItem] {
+    TreemapLayoutEngine().layout(root: root, in: bounds, sizeMetric: .allocatedSize,
+                                 detailLevel: level, overrides: overrides)
+}
+
+private func item(_ node: FileNode, in items: [TreemapItem]) -> TreemapItem? {
+    items.first { $0.node === node && !$0.isSmallerItems }
+}
+
+/// root → a → b → c → file, one child each.
+private func chain(_ count: Int) -> (root: FileNode, folders: [FileNode]) {
+    var spec = Spec.file(1000)
+    for _ in 0..<count { spec = .folder([spec]) }
+    let root = tree(.folder([spec]))
+    var folders: [FileNode] = []
+    var node = root.children.first
+    while let current = node, current.isDirectory { folders.append(current); node = current.children.first }
+    return (root, folders)
+}
+
+@Test func rootIsNotDrawnAndChildrenAreDepthOne() {
+    let root = tree(.folder([.file(100), .file(50), .folder([.file(30)])]))
+    let items = lay(root)
+    #expect(!items.contains { $0.node === root })
+    #expect(items.filter { $0.depth == 1 }.count == 3)
+    #expect(items.map(\.depth).min() == 1)
+    #expect(items.enumerated().allSatisfy { $0.offset == $0.element.id })
+}
+
+@Test func defaultLevelOpensTwoLevels() {
+    let (root, folders) = chain(3)
+    let items = lay(root)
+    #expect(item(folders[0], in: items)?.kind == .openFolder)
+    #expect(item(folders[1], in: items)?.kind == .openFolder)
+    #expect(item(folders[2], in: items)?.kind == .closedFolder)
+    #expect(item(folders[2], in: items)?.depth == 3)
+    #expect(items.count == 3)
+}
+
+@Test func levelOneClosesEveryFolder() {
+    let root = mixedTree()
+    let items = lay(root, level: 1)
+    #expect(items.contains { $0.kind == .closedFolder })
+    #expect(items.allSatisfy { $0.depth == 1 && $0.kind != .openFolder })
+}
+
+@Test func handOpenedFolderOpensPastLevel() {
+    let (root, folders) = chain(3)
+    let items = lay(root, overrides: [folders[2].id: true])
+    #expect(item(folders[2], in: items)?.kind == .openFolder)
+    #expect(items.contains { $0.kind == .file && $0.depth == 4 })
+}
+
+@Test func handClosedFolderClosesBeforeLevel() {
+    let (root, folders) = chain(3)
+    let items = lay(root, overrides: [folders[0].id: false])
+    #expect(item(folders[0], in: items)?.kind == .closedFolder)
+    #expect(items.count == 1)
+}
+
+@Test func roomRules() {
+    let root = tree(.folder([.folder([.file(10), .file(5)])]))
+    let folder = root.children[0]
+    let medium = TreemapRect(x: 0, y: 0, width: 100, height: 60)
+    #expect(item(folder, in: lay(root, in: medium))?.kind == .closedFolder)
+    #expect(item(folder, in: lay(root, in: medium, overrides: [folder.id: true]))?.kind == .openFolder)
+    let small = TreemapRect(x: 0, y: 0, width: 40, height: 30)
+    #expect(item(folder, in: lay(root, in: small, overrides: [folder.id: true]))?.kind == .closedFolder)
+}
+
+private func mixedTree() -> FileNode {
+    func files(_ seed: Int64) -> [Spec] { (1...12).map { .file($0 * 7_919 * seed % 100_000 + 1) } }
+    let folders: [Spec] = (1...6).map { n in
+        .folder(files(Int64(n)) + (1...3).map { m in .folder(files(Int64(n * 10 + m))) })
+    }
+    return tree(.folder(folders + files(99)))
+}
+
+@Test func childrenSitOneInsetFromTheFrameOnEverySide() throws {
+    let items = lay(mixedTree(), level: 8)
+    #expect(items.contains { $0.depth == 3 })
+    // Below the title strip as on the other three sides: padding plus the child's half gap.
+    let inset = TreemapMetrics.padding + TreemapMetrics.gap / 2, eps = 1e-9
+    for parent in items where parent.kind == .openFolder {
+        let children = items.filter { ($0.isSmallerItems ? $0.node : $0.node.parent) === parent.node && $0.depth == parent.depth + 1 }
+        try #require(!children.isEmpty)
+        let p = parent.rect
+        #expect(abs(children.map(\.rect.x).min()! - (p.x + inset)) < eps)
+        #expect(abs(children.map(\.rect.y).min()! - (p.y + TreemapMetrics.titleHeight + inset)) < eps)
+        #expect(abs(children.map { $0.rect.x + $0.rect.width }.max()! - (p.x + p.width - inset)) < eps)
+        #expect(abs(children.map { $0.rect.y + $0.rect.height }.max()! - (p.y + p.height - inset)) < eps)
+    }
+}
+
+@Test func smallerItemsSumAndMinimumCount() {
+    let pair = lay(tree(.folder([.file(1_000_000_000), .file(1)])))
+    #expect(pair.count == 2)
+    #expect(!pair.contains { $0.isSmallerItems })
+
+    let many = lay(tree(.folder([.file(1_000_000_000)] + Array(repeating: .file(3), count: 50))))
+    #expect(many.count == 2)
+    #expect(many.filter(\.isSmallerItems).map(\.kind) == [.smallerItems(count: 50, size: 150)])
+}
+
+@Test func tensOfThousandsOfTinyFilesStayBounded() {
+    let root = tree(.folder([.folder(Array(repeating: .file(1), count: 50_000))]))
+    let items = lay(root)
+    #expect(items.count < 10_000)
+}
+
+@Test func zeroSizedChildrenDrawAsClosedFolder() {
+    let root = tree(.folder([.file(100), .folder([.file(0), .file(0)], own: 4096), .file(0), .folder([])]))
+    let items = lay(root, overrides: [root.children[1].id: true])
+    #expect(items.count == 2)
+    #expect(item(root.children[1], in: items)?.kind == .closedFolder)
+    for item in items {
+        let r = item.rect
+        #expect([r.x, r.y, r.width, r.height].allSatisfy { $0.isFinite })
+    }
+}
+
+@Test func tinyBoundsEmitNoNegativeRects() {
+    let root = mixedTree()
+    var everything: [UInt64: Bool] = [:]
+    func openAll(_ node: FileNode) { for c in node.children where c.isDirectory { everything[c.id] = true; openAll(c) } }
+    openAll(root)
+    for bounds in [TreemapRect(x: 0, y: 0, width: 30, height: 12), TreemapRect(x: 0, y: 0, width: 200, height: 17)] {
+        let items = lay(root, in: bounds, level: 8, overrides: everything)
+        #expect(!items.isEmpty)
+        for item in items {
+            #expect(item.rect.width >= 0 && item.rect.height >= 0)
+            #expect(item.rect.width.isFinite && item.rect.height.isFinite)
+        }
+    }
+    // A hand-opened folder just over the 46×40 minimum (after the gap) gets the smallest inner rect.
+    let edge = tree(.folder([.folder([.file(5), .file(3), .file(1), .folder([.file(2)])])]))
+    let folder = edge.children[0]
+    let items = lay(edge, in: TreemapRect(x: 0, y: 0, width: 47.5, height: 41.5), overrides: [folder.id: true])
+    #expect(item(folder, in: items)?.kind == .openFolder)
+    #expect(items.contains { $0.depth == 2 })
+    for item in items {
+        #expect(item.rect.width >= 0 && item.rect.height >= 0)
+    }
+}
+
+@Test func depthCapStopsAt32() {
+    let (root, folders) = chain(40)
+    let overrides = Dictionary(uniqueKeysWithValues: folders.map { ($0.id, true) })
+    let items = lay(root, overrides: overrides)
+    #expect(items.map(\.depth).max() == TreemapMetrics.maxDepth)
+    #expect(items.last?.kind == .closedFolder)
+}

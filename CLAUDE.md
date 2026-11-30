@@ -33,7 +33,11 @@ Scan flow: User picks folder → **ScanCoordinator** launches **FileScanner** �
 - **App/** — Entry point (`MacDirStatApp`) and `AppState` central state management
 - **Scanning/** — `FileScanner` (parallel POSIX traversal with inode dedup, skips symlinks and other volumes, allocated size via blocks×512, thread-scoped materialization opt-out, cancellation propagation, explicit incomplete-folder reporting), `ScanCoordinator` (async orchestration, throttling, cancellation), `FileNode` (tree model with weak parent refs to avoid retain cycles, recursive aggregate computation)
 - **Categorization/** — `FileCategory` (10 categories with colors/SF Symbols) and `FileExtensionMap` (~190 extension→category mappings; each extension belongs to one category, keys are lowercase)
-- **Treemap/** — `TreemapLayoutEngine` in `TreemapLayout.swift` (Squarify algorithm, max 12 depth levels), `TreemapRenderer` (Canvas-based with depth-darkened category colors), `TreemapView` (hit testing; click/double-click drill-down/hover/context menu interactions), `ZoomPanOverlay` (scroll, pinch, and middle-drag zoom/pan)
+- **Treemap/**
+  - `TreemapLayout.swift` — `TreemapLayoutEngine`. Squarify layout. Emits `TreemapItem`s: files, open folders as titled frames, closed folders, and "N smaller items" blocks. Folders open by `detailLevel` and room, or by hand via `folderOverrides`, to depth 32. The shown folder itself is not emitted
+  - `TreemapRenderer.swift` — Canvas drawing. Depth-darkened category colors, folder title strips
+  - `TreemapView.swift` — Hit testing; click selects, double click drills in; hover and context menu
+  - `ZoomPanOverlay.swift` — scroll, pinch, and middle-drag zoom/pan
 - **Views/** — `ContentView` (NavigationSplitView: sidebar tree + center treemap + inspector), `WelcomeView` (volume list with usage bars, Full Disk Access banner), `ScanProgressView`, `DirectoryTreeView` (List of DisclosureGroups whose expansion lives in AppState, so a treemap selection can expand and scroll the sidebar), `DetailPanelView` (metadata + category breakdown), `SizeSparkline` (sidebar bar: share of the parent folder, split by category)
 - **Utilities/** — `ByteFormatter` (human-readable sizes), `FolderPicker` (shared NSOpenPanel), `FullDiskAccess` (permission probe and System Settings link), `FileActions` (Reveal in Finder and Copy Path for the inspector, sidebar and treemap menus)
 
