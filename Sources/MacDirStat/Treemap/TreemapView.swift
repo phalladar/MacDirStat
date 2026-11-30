@@ -15,6 +15,8 @@ struct TreemapView: View {
     @State private var hoveredItemID: Int?
     /// Item index by node, so the shared selection maps to its rectangle without a search.
     @State private var itemIndexByNode: [ObjectIdentifier: Int] = [:]
+    /// Each folder's smallerItems item, which itemIndexByNode leaves out since it shares the folder's node.
+    @State private var smallerItemsByFolder: [ObjectIdentifier: Int] = [:]
     @State private var lastSize: CGSize = .zero
     @State private var zoomScale: CGFloat = 1.0
     @State private var panOffset: CGPoint = .zero
@@ -23,17 +25,20 @@ struct TreemapView: View {
     /// Key of this view's layout in AppState.layoutTasks.
     @State private var layoutID = UUID()
 
-    private var hoveredNode: FileNode? {
-        guard let id = hoveredItemID else { return nil }
-        return items.first { $0.id == id }?.node
+    private var hoveredItem: TreemapItem? {
+        guard let id = hoveredItemID, items.indices.contains(id) else { return nil }
+        return items[id]
     }
 
-    /// The selected node's rectangle, or its nearest ancestor's when the node itself is too
-    /// small or too deep to have been laid out.
-    private var selectedItemID: Int? {
-        var node = selectedNode
-        while let current = node {
-            if let index = itemIndexByNode[ObjectIdentifier(current)] { return index }
+    /// The selected node's rectangle; the block it was folded into; or its nearest ancestor's, when
+    /// it sits inside a closed folder. The shown folder itself has none.
+    static func selectedItemID(of selected: FileNode?, shown root: FileNode, items: [ObjectIdentifier: Int],
+                               smallerItems: [ObjectIdentifier: Int]) -> Int? {
+        var node = selected
+        while let current = node, current !== root {
+            if let index = items[ObjectIdentifier(current)] { return index }
+            // Only open folders lay out children, so a block in the parent means it holds this one.
+            if let parent = current.parent, let block = smallerItems[ObjectIdentifier(parent)] { return block }
             node = current.parent
         }
         return nil
@@ -54,7 +59,8 @@ struct TreemapView: View {
 
                 TreemapSelectionOverlay(
                     items: items,
-                    selectedItemID: selectedItemID,
+                    selectedItemID: Self.selectedItemID(of: selectedNode, shown: root, items: itemIndexByNode,
+                                                        smallerItems: smallerItemsByFolder),
                     zoomScale: zoomScale,
                     panOffset: panOffset
                 )
@@ -88,8 +94,7 @@ struct TreemapView: View {
             }
             .contextMenu {
                 Group {
-                    if let hoveredID = hoveredItemID,
-                       let item = items.first(where: { $0.id == hoveredID }) {
+                    if let item = hoveredItem {
                         Button("Reveal in Finder", systemImage: "arrow.right.circle") {
                             FileActions.revealInFinder(item.node)
                         }
@@ -102,7 +107,8 @@ struct TreemapView: View {
                                 onDrillDown(target)
                             }
                         }
-                        if item.node.parent != nil {
+                        // A smallerItems item's node is its folder, often the shown one: not for trashing.
+                        if item.node.parent != nil, !item.isSmallerItems {
                             Divider()
                             MoveToTrashButton(node: item.node, isBusy: isBusy, action: onTrash)
                         }
@@ -143,10 +149,13 @@ struct TreemapView: View {
             .onChange(of: treeVersion) {
                 recomputeLayout(size: geometry.size)
             }
+            .onChange(of: appState.detailLevel) {
+                recomputeLayout(size: geometry.size)
+            }
         }
         .background(.black)
 
-        TreemapStatusBar(node: hoveredNode, sizeMetric: sizeMetric)
+        TreemapStatusBar(item: hoveredItem, sizeMetric: sizeMetric)
         }
         .focusedSceneValue(\.zoomInAction) {
             let center = CGPoint(x: lastSize.width / 2, y: lastSize.height / 2)
@@ -226,6 +235,7 @@ struct TreemapView: View {
         lastSize = size
 
         let metric = sizeMetric
+        let level = appState.detailLevel
         let previous = appState.layoutTasks[layoutID]
         previous?.cancel()
         appState.layoutTasks[layoutID] = Task.detached { [root] in
@@ -234,12 +244,23 @@ struct TreemapView: View {
             guard !Task.isCancelled else { return }
             let engine = TreemapLayoutEngine()
             let bounds = TreemapRect(x: 0, y: 0, width: Double(size.width), height: Double(size.height))
-            let newItems = engine.layout(root: root, in: bounds, sizeMetric: metric)
-            let index = Dictionary(uniqueKeysWithValues: newItems.enumerated().map { (ObjectIdentifier($1.node), $0) })
+            let newItems = engine.layout(root: root, in: bounds, sizeMetric: metric,
+                                         detailLevel: level, overrides: [:])
+            // A smallerItems item shares its folder's node, so it goes in a map of its own.
+            var index: [ObjectIdentifier: Int] = [:], smaller: [ObjectIdentifier: Int] = [:]
+            index.reserveCapacity(newItems.count)
+            for item in newItems {
+                if case .smallerItems = item.kind {
+                    smaller[ObjectIdentifier(item.node)] = item.id
+                } else {
+                    index[ObjectIdentifier(item.node)] = item.id
+                }
+            }
             guard !Task.isCancelled else { return }
             await MainActor.run {
                 items = newItems
                 itemIndexByNode = index
+                smallerItemsByFolder = smaller
             }
         }
     }
@@ -312,9 +333,9 @@ private struct TreemapSelectionOverlay: View {
                 width: item.rect.width * zoomScale,
                 height: item.rect.height * zoomScale
             )
-            // Item 0 is the treemap root, so there is nothing outside it to dim. A folder outside
-            // the zoomed-in view isn't dimmed around either, or the whole view would go dark.
-            if item.node.isDirectory && id != 0 && rect.intersects(CGRect(origin: .zero, size: size)) {
+            // A smaller-items block stands for its folder but isn't it, so it dims nothing. A folder
+            // outside the zoomed-in view isn't dimmed around either, or the whole view would go dark.
+            if item.node.isDirectory && !item.isSmallerItems && rect.intersects(CGRect(origin: .zero, size: size)) {
                 var outside = Path(CGRect(origin: .zero, size: size))
                 outside.addRect(rect)
                 context.fill(outside, with: .color(.black.opacity(0.55)), style: FillStyle(eoFill: true))
@@ -328,17 +349,21 @@ private struct TreemapSelectionOverlay: View {
 /// Status bar showing hovered item path and size.
 /// Extracted as a separate view so changes only redraw this text, not the canvases.
 private struct TreemapStatusBar: View {
-    let node: FileNode?
+    let item: TreemapItem?
     let sizeMetric: SizeMetric
 
     var body: some View {
         HStack(spacing: 0) {
-            if let node {
-                Text(node.path)
+            if let item {
+                let (label, size) = switch item.kind {
+                case .smallerItems(let count, let size): ("\(count.formatted()) smaller items in \(item.node.path)", size)
+                default: (item.node.path, item.node.size(for: sizeMetric))
+                }
+                Text(verbatim: label)
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Spacer(minLength: 12)
-                Text(ByteFormatter.string(from: node.size(for: sizeMetric)))
+                Text(ByteFormatter.string(from: size))
                     .monospacedDigit()
             } else {
                 Text(" ")

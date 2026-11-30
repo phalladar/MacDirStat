@@ -42,6 +42,7 @@ struct MacDirStatApp: App {
         .defaultSize(width: 1200, height: 800)
         .commands {
             OpenFolderCommands()
+            TreemapCommands(appState: appState)
         }
     }
 }
@@ -57,6 +58,22 @@ struct OpenFolderCommands: Commands {
             }
             .keyboardShortcut("o", modifiers: .command)
             .disabled(openFolder == nil)
+        }
+    }
+}
+
+/// The treemap's View menu items, which act on the shared `AppState`.
+struct TreemapCommands: Commands {
+    let appState: AppState
+
+    var body: some Commands {
+        CommandGroup(before: .sidebar) {
+            Button("More Detail") { appState.moreDetail() }
+                .disabled(!appState.canMoreDetail)
+            Button("Less Detail") { appState.lessDetail() }
+                .disabled(!appState.canLessDetail)
+
+            Divider()
         }
     }
 }
