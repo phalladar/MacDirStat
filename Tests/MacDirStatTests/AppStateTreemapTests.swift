@@ -28,12 +28,41 @@ private struct Tree {
 
 @MainActor
 struct AppStateTreemapTests {
+    @Test func selectingDoesNotExpandSidebar() {
+        let t = Tree()
+        t.state.selectedNode = t.file
+        #expect(t.state.expandedIDs.isEmpty)
+    }
+
+    @Test func drillDownRevealsAndOpensTheFolderInSidebar() {
+        let t = Tree()
+        t.state.drillDown(to: t.b)
+        #expect(t.state.expandedIDs == [t.a.id, t.b.id])
+        t.state.navigateUp()
+        #expect(t.state.expandedIDs.contains(t.b.id))
+    }
+
     @Test func detailClampsToRange() {
         let state = AppState()
         for _ in 0..<10 { state.moreDetail() }
         #expect(state.detailLevel == 8)
         for _ in 0..<10 { state.lessDetail() }
         #expect(state.detailLevel == 1)
+    }
+
+    @Test func selectFromTreeOutsideTreemapRootRevealsAncestors() {
+        let t = Tree()
+        t.state.drillDown(to: t.b)
+        t.state.selectFromTree(t.d)
+        #expect(t.state.treemapRoot === t.c)
+        #expect(t.state.expandedIDs.contains(t.c.id))
+    }
+
+    @Test func pickingAFolderInsideTheShownOneRevealsIt() {
+        let t = Tree()
+        t.state.selectFromTree(t.b)
+        #expect(t.state.treemapRoot === t.root)
+        #expect(t.state.expandedIDs == [t.a.id])
     }
 
     @Test func treeControlsNeedATreeOnScreen() {
@@ -44,5 +73,30 @@ struct AppStateTreemapTests {
         // The welcome screen over a scanned tree: nothing on screen for them to act on.
         t.state.scanStatus = .idle
         #expect(!t.state.hasTree && !t.state.canMoreDetail && !t.state.canLessDetail)
+        t.state.setFolderOpen(t.a, true)
+        #expect(!t.state.canCollapseAll)
+    }
+
+    @Test func overridesSurviveNavigationAndClearOnScanAndCollapse() {
+        let t = Tree()
+        t.state.setFolderOpen(t.b, true)
+        t.state.drillDown(to: t.a)
+        t.state.navigateUp()
+        #expect(t.state.folderOverrides[t.b.id] == true)
+        t.state.collapseAll()
+        #expect(t.state.folderOverrides.isEmpty)
+        t.state.setFolderOpen(t.b, true)
+        t.state.setScanCompleted(root: t.root)
+        #expect(t.state.folderOverrides.isEmpty)
+    }
+
+    @Test func replaceLeavesStaleOverridesHarmless() async {
+        let t = Tree()
+        t.state.drillDown(to: t.b)
+        t.state.setFolderOpen(t.b, true)
+        await t.state.replace(t.a, with: nil)
+        #expect(t.state.treemapRoot === t.root)
+        #expect(t.state.selectedNode === t.root)
+        #expect(t.state.folderOverrides[t.b.id] == true)
     }
 }

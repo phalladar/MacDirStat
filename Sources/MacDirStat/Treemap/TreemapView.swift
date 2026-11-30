@@ -11,6 +11,7 @@ struct TreemapView: View {
     let isBusy: Bool
     @Environment(AppState.self) private var appState
     @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var items: [TreemapItem] = []
     @State private var hoveredItemID: Int?
@@ -18,6 +19,7 @@ struct TreemapView: View {
     @State private var itemIndexByNode: [ObjectIdentifier: Int] = [:]
     /// Each folder's smallerItems item, which itemIndexByNode leaves out since it shares the folder's node.
     @State private var smallerItemsByFolder: [ObjectIdentifier: Int] = [:]
+    @State private var cursor = TreemapCursor()
     @State private var lastSize: CGSize = .zero
     @State private var zoomScale: CGFloat = 1.0
     @State private var panOffset: CGPoint = .zero
@@ -25,6 +27,9 @@ struct TreemapView: View {
     @State private var labelDebounce: Task<Void, Never>?
     /// Key of this view's layout in AppState.layoutTasks.
     @State private var layoutID = UUID()
+    /// From the previous layout to `items`, while it runs; hit testing already uses `items`.
+    @State private var transition: TreemapTransition?
+    @State private var transitionStart = Date()
 
     private var hoveredItem: TreemapItem? {
         guard let id = hoveredItemID, items.indices.contains(id) else { return nil }
@@ -49,16 +54,21 @@ struct TreemapView: View {
         VStack(spacing: 0) {
         GeometryReader { geometry in
             ZStack {
-                // Base treemap — only redraws when items change
-                TreemapBaseCanvas(
-                    items: items,
-                    zoomScale: zoomScale,
-                    panOffset: panOffset,
-                    showLabels: showLabels,
-                    sizeMetric: sizeMetric,
-                    colorMode: appState.colorMode,
-                    contrast: contrast
-                )
+                // Base treemap — only redraws when items change or a transition runs
+                if let transition {
+                    // In the tree only while a transition runs, so an idle treemap gets no ticks.
+                    TimelineView(.animation) { timeline in
+                        let elapsed = timeline.date.timeIntervalSince(transitionStart)
+                        let frame = transition.frame(at: TreemapTransition.progress(elapsed: elapsed))
+                        baseCanvas(items: frame.map { $0.item.moved(to: $0.rect) }, opacities: frame.map(\.opacity))
+                    }
+                    .task(id: transitionStart) {
+                        try? await Task.sleep(for: .seconds(TreemapTransition.duration))
+                        if !Task.isCancelled { self.transition = nil }
+                    }
+                } else {
+                    baseCanvas(items: items, opacities: nil)
+                }
 
                 TreemapSelectionOverlay(
                     items: items,
@@ -71,7 +81,7 @@ struct TreemapView: View {
                 // Lightweight hover overlay — redraws only the single highlight rect
                 TreemapHoverOverlay(
                     items: items,
-                    hoveredItemID: hoveredItemID,
+                    hoveredItemID: transition == nil ? hoveredItemID : nil,
                     zoomScale: zoomScale,
                     panOffset: panOffset
                 )
@@ -84,16 +94,8 @@ struct TreemapView: View {
                     hoveredItemID = nil
                 }
             }
-            .onTapGesture(count: 2) { location in
-                if let item = hitTestItem(at: screenToContent(location)),
-                   let target = drillDownTarget(for: item.node) {
-                    onDrillDown(target)
-                }
-            }
-            .onTapGesture(count: 1) { location in
-                if let item = hitTestItem(at: screenToContent(location)) {
-                    onSelect(item.node)
-                }
+            .onTapGesture { location in
+                click(at: location)
             }
             .contextMenu {
                 Group {
@@ -144,7 +146,7 @@ struct TreemapView: View {
             .onChange(of: root.id) {
                 zoomScale = 1.0
                 panOffset = .zero
-                recomputeLayout(size: geometry.size)
+                recomputeLayout(size: geometry.size, animated: true)
             }
             .onChange(of: sizeMetric) {
                 recomputeLayout(size: geometry.size)
@@ -154,6 +156,9 @@ struct TreemapView: View {
             }
             .onChange(of: appState.detailLevel) {
                 recomputeLayout(size: geometry.size)
+            }
+            .onChange(of: appState.folderOverrides) {
+                recomputeLayout(size: geometry.size, animated: true)
             }
         }
         .background(Color(nsColor: .windowBackgroundColor))
@@ -172,6 +177,19 @@ struct TreemapView: View {
             zoomScale = 1.0
             panOffset = .zero
         }
+    }
+
+    private func baseCanvas(items: [TreemapItem], opacities: [Double]?) -> TreemapBaseCanvas {
+        TreemapBaseCanvas(
+            items: items,
+            opacities: opacities,
+            zoomScale: zoomScale,
+            panOffset: panOffset,
+            showLabels: showLabels,
+            sizeMetric: sizeMetric,
+            colorMode: appState.colorMode,
+            contrast: contrast
+        )
     }
 
     private func screenToContent(_ point: CGPoint) -> CGPoint {
@@ -226,19 +244,60 @@ struct TreemapView: View {
         items.last { $0.rect.contains(point: point) }
     }
 
-    /// Folders drill into themselves. Files, which cover most of the treemap, drill into the
-    /// folder that contains them, unless that folder is already the one shown.
-    private func drillDownTarget(for node: FileNode) -> FileNode? {
-        let target = node.isDirectory ? node : node.parent
-        return target === root ? nil : target
+    /// Every click of a double click lands here, so a single click acts at once instead of
+    /// waiting out the double-click interval. The second click drills into what the first one
+    /// hit: opening that folder in place may have put a different item under the cursor.
+    private func click(at location: CGPoint) {
+        switch NSApp.currentEvent?.clickCount ?? 1 {
+        case 1:
+            let point = screenToContent(location)
+            // Items laid out before a trash can point at detached nodes; clicking those does nothing.
+            guard let item = hitTestItem(at: point), item.node.isInSubtree(of: root) else {
+                cursor.clickedNode = nil
+                return
+            }
+            cursor.clickedNode = item.node
+            switch item.kind {
+            // Only where the layout would open it (room, something inside); elsewhere it just selects.
+            case .closedFolder where item.rect.fits(TreemapMetrics.openByHand) && drillDownTarget(for: item.node) != nil:
+                appState.setFolderOpen(item.node, true)
+                onSelect(item.node)
+            case .openFolder where isOnChevron(point, of: item, zoomScale: zoomScale):
+                appState.setFolderOpen(item.node, false)
+            case .closedFolder, .openFolder, .file, .smallerItems:
+                onSelect(item.node) // a smallerItems item's node is the folder that holds them
+            }
+        case 2:
+            if let node = cursor.clickedNode, let target = drillDownTarget(for: node) { onDrillDown(target) }
+        default:
+            break
+        }
     }
 
-    private func recomputeLayout(size: CGSize) {
+    private func drillDownTarget(for node: FileNode) -> FileNode? {
+        Self.drillDownTarget(for: node, shown: root, sizeMetric: sizeMetric)
+    }
+
+    /// Folders drill into themselves. Files, which cover most of the treemap, drill into the
+    /// folder that contains them, unless that folder is already the one shown. A folder with
+    /// nothing to lay out would show an empty view, so it offers none.
+    static func drillDownTarget(for node: FileNode, shown root: FileNode, sizeMetric: SizeMetric) -> FileNode? {
+        guard let target = node.isDirectory ? node : node.parent, target !== root,
+              target.children.contains(where: { $0.size(for: sizeMetric) > 0 }) else { return nil }
+        return target
+    }
+
+    /// `animated` is for navigation and opening or closing folders; resizes and metric or detail
+    /// changes swap at once, as does everything under Reduce Motion.
+    private func recomputeLayout(size: CGSize, animated: Bool = false) {
         guard size.width > 0 && size.height > 0 else { return }
+
+        let animated = animated && !reduceMotion
         lastSize = size
 
         let metric = sizeMetric
         let level = appState.detailLevel
+        let overrides = appState.folderOverrides
         let previous = appState.layoutTasks[layoutID]
         previous?.cancel()
         appState.layoutTasks[layoutID] = Task.detached { [root] in
@@ -248,7 +307,7 @@ struct TreemapView: View {
             let engine = TreemapLayoutEngine()
             let bounds = TreemapRect(x: 0, y: 0, width: Double(size.width), height: Double(size.height))
             let newItems = engine.layout(root: root, in: bounds, sizeMetric: metric,
-                                         detailLevel: level, overrides: [:])
+                                         detailLevel: level, overrides: overrides)
             // A smallerItems item shares its folder's node, so it goes in a map of its own.
             var index: [ObjectIdentifier: Int] = [:], smaller: [ObjectIdentifier: Int] = [:]
             index.reserveCapacity(newItems.count)
@@ -261,6 +320,19 @@ struct TreemapView: View {
             }
             guard !Task.isCancelled else { return }
             await MainActor.run {
+                if animated && !items.isEmpty {
+                    let now = Date()
+                    transition = if let running = transition {
+                        TreemapTransition(from: running,
+                                          at: TreemapTransition.progress(elapsed: now.timeIntervalSince(transitionStart)),
+                                          to: newItems)
+                    } else {
+                        TreemapTransition(from: items, to: newItems)
+                    }
+                    transitionStart = now
+                } else {
+                    transition = nil
+                }
                 items = newItems
                 itemIndexByNode = index
                 smallerItemsByFolder = smaller
@@ -269,11 +341,25 @@ struct TreemapView: View {
     }
 }
 
+/// On the ▾ or ▸ at the start of a framed folder's title strip. The glyph keeps its screen size
+/// at any zoom, so its 16 pt are screen points; `point` is in layout points.
+func isOnChevron(_ point: CGPoint, of item: TreemapItem, zoomScale: CGFloat = 1) -> Bool {
+    item.hasTitleStrip && item.rect.contains(point: point) && point.y < item.rect.y + TreemapMetrics.titleHeight
+        && point.x < item.rect.x + 16 / zoomScale
+}
+
+/// What the last single click hit, for the double click that may follow. Weak, so it doesn't
+/// keep a replaced tree alive.
+@MainActor final class TreemapCursor {
+    weak var clickedNode: FileNode?
+}
+
 /// Heavy canvas that renders all treemap items with fills and labels.
 /// Extracted as a separate view so SwiftUI skips re-rendering it when only
 /// the hovered item changes.
 private struct TreemapBaseCanvas: View {
     let items: [TreemapItem]
+    let opacities: [Double]?
     let zoomScale: CGFloat
     let panOffset: CGPoint
     let showLabels: Bool
@@ -290,7 +376,8 @@ private struct TreemapBaseCanvas: View {
                 showLabels: showLabels,
                 sizeMetric: sizeMetric,
                 colorMode: colorMode,
-                contrast: contrast
+                contrast: contrast,
+                opacities: opacities
             )
             renderer.draw(in: &context, size: size)
         }
