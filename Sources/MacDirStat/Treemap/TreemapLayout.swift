@@ -37,6 +37,8 @@ struct TreemapItem: Identifiable, Sendable {
     let rect: TreemapRect
     let depth: Int
     let kind: Kind
+    /// Index of the depth-1 ancestor among the shown folder's children, for folder color mode.
+    let branch: Int
 
     var isSmallerItems: Bool {
         if case .smallerItems = kind { true } else { false }
@@ -61,7 +63,7 @@ struct TreemapLayoutEngine: Sendable {
         var pass = LayoutPass(metric: sizeMetric, detailLevel: detailLevel, overrides: overrides)
         pass.items.reserveCapacity(4096)
         let (children, total) = pass.childrenBySize(root)
-        pass.place(children, total: total, of: root, in: bounds, depth: 1)
+        pass.place(children, total: total, of: root, in: bounds, depth: 1, branch: nil)
         return pass.items
     }
 
@@ -95,7 +97,7 @@ struct TreemapLayoutEngine: Sendable {
         /// Lays out a folder's nonempty, sorted children in `content`. A sorted tail of at least
         /// two children each smaller than the smaller-items area becomes one smallerItems item.
         mutating func place(_ children: ArraySlice<FileNode>, total: Int64, of folder: FileNode,
-                            in content: TreemapRect, depth: Int) {
+                            in content: TreemapRect, depth: Int, branch: Int?) {
             guard !children.isEmpty, !Task.isCancelled else { return }
             let scale = content.area / Double(total)
 
@@ -122,25 +124,26 @@ struct TreemapLayoutEngine: Sendable {
                 let rect = TreemapRect(x: laid.x + half, y: laid.y + half,
                                        width: max(0, laid.width - TreemapMetrics.gap),
                                        height: max(0, laid.height - TreemapMetrics.gap))
+                let itemBranch = branch ?? offset
                 guard children.startIndex + offset < head else {
-                    append(folder, rect, depth, .smallerItems(count: smallerCount, size: total - headTotal))
+                    append(folder, rect, depth, .smallerItems(count: smallerCount, size: total - headTotal), itemBranch)
                     continue
                 }
                 let child = children[children.startIndex + offset]
                 guard child.isDirectory else {
-                    append(child, rect, depth, .file)
+                    append(child, rect, depth, .file, itemBranch)
                     continue
                 }
                 let (grandchildren, grandTotal) = depth < TreemapMetrics.maxDepth && opens(child, rect, depth)
                     ? childrenBySize(child) : ([], 0)
-                append(child, rect, depth, grandchildren.isEmpty ? .closedFolder : .openFolder)
+                append(child, rect, depth, grandchildren.isEmpty ? .closedFolder : .openFolder, itemBranch)
                 let inner = TreemapRect(
                     x: rect.x + TreemapMetrics.padding,
                     y: rect.y + TreemapMetrics.titleHeight + TreemapMetrics.padding,
                     width: rect.width - 2 * TreemapMetrics.padding,
                     height: rect.height - TreemapMetrics.titleHeight - 2 * TreemapMetrics.padding
                 )
-                place(grandchildren, total: grandTotal, of: child, in: inner, depth: depth + 1)
+                place(grandchildren, total: grandTotal, of: child, in: inner, depth: depth + 1, branch: itemBranch)
             }
         }
 
@@ -151,8 +154,9 @@ struct TreemapLayoutEngine: Sendable {
             return opens && rect.fits(minimum)
         }
 
-        private mutating func append(_ node: FileNode, _ rect: TreemapRect, _ depth: Int, _ kind: TreemapItem.Kind) {
-            items.append(TreemapItem(id: items.count, node: node, rect: rect, depth: depth, kind: kind))
+        private mutating func append(_ node: FileNode, _ rect: TreemapRect, _ depth: Int,
+                                     _ kind: TreemapItem.Kind, _ branch: Int) {
+            items.append(TreemapItem(id: items.count, node: node, rect: rect, depth: depth, kind: kind, branch: branch))
         }
     }
 

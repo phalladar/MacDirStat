@@ -35,7 +35,7 @@ Scan flow: User picks folder → **ScanCoordinator** launches **FileScanner** �
 - **Categorization/** — `FileCategory` (10 categories with colors/SF Symbols) and `FileExtensionMap` (~190 extension→category mappings; each extension belongs to one category, keys are lowercase)
 - **Treemap/**
   - `TreemapLayout.swift` — `TreemapLayoutEngine`. Squarify layout. Emits `TreemapItem`s: files, open folders as titled frames, closed folders, and "N smaller items" blocks. Folders open by `detailLevel` and room, or by hand via `folderOverrides`, to depth 32. The shown folder itself is not emitted
-  - `TreemapRenderer.swift` — Canvas drawing. Depth-darkened category colors, folder title strips
+  - `TreemapRenderer.swift` — Canvas drawing. System category colors on the window background, graphite folder frames, rounded pixel-snapped shapes; color by type or by folder branch
   - `TreemapView.swift` — Hit testing; click selects, double click drills in; hover and context menu
   - `ZoomPanOverlay.swift` — scroll, pinch, and middle-drag zoom/pan
 - **Views/** — `ContentView` (NavigationSplitView: sidebar tree + center treemap + inspector), `WelcomeView` (volume list with usage bars, Full Disk Access banner), `ScanProgressView`, `DirectoryTreeView` (List of DisclosureGroups whose expansion lives in AppState, so a treemap selection can expand and scroll the sidebar), `DetailPanelView` (metadata + category breakdown), `SizeSparkline` (sidebar bar: share of the parent folder, split by category)

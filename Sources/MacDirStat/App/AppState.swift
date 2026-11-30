@@ -18,6 +18,10 @@ enum ScanStatus: Equatable {
     }
 }
 
+enum TreemapColorMode: String, CaseIterable, Sendable {
+    case type, folder
+}
+
 enum SizeMetric: String, CaseIterable, Sendable {
     case fileSize = "File Size"
     case allocatedSize = "Allocated Size"
@@ -38,6 +42,7 @@ final class AppState {
     /// How many folder levels the treemap opens on its own.
     var detailLevel = 3
     static let detailRange = 1...8
+    var colorMode: TreemapColorMode = .type
     private(set) var expandedIDs: Set<UInt64> = []
     /// Bumped when part of the tree is replaced in place, so views showing its totals refresh.
     private(set) var treeVersion = 0

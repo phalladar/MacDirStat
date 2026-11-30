@@ -69,7 +69,7 @@ To uninstall, quit MacDirStat and drag it from Applications to the Trash, or run
 1. **Open MacDirStat.** The start screen lists your drives, with a bar showing how full each one is.
 2. **Pick what to scan.** Click your startup disk (usually **Macintosh HD**) to scan the whole Mac, click an external drive, or click **Choose a Custom Folder...** to scan a single folder.
 3. **Wait for the scan.** MacDirStat shows the number of files and the allocated disk space found so far. You can cancel at any time.
-4. **Look for the biggest rectangles.** Colored blocks are files; gray frames with a name and size along the top are folders. The treemap opens folders three levels deep, and **View → More Detail** and **Less Detail** open or close one more level everywhere. Files and folders too small to see on their own are gathered into one "smaller items" block per folder. Hover over any rectangle to see its full path and size in the status bar at the bottom.
+4. **Look for the biggest rectangles.** Colored blocks are files; gray frames with a name and size along the top are folders, and a closed folder shows a thin bar of what it holds by type. The treemap opens folders three levels deep, and **View → More Detail** and **Less Detail** open or close one more level everywhere. Files and folders too small to see on their own are gathered into one striped "smaller items" block per folder. Hover over any rectangle to see its full path and size in the status bar at the bottom.
 5. **Zoom in on crowded areas** with the scroll wheel, a trackpad pinch, or the zoom buttons in the toolbar.
 6. **Drill into a folder.** Double-click any rectangle to show just the folder it's in. The breadcrumb bar above the treemap, or the **Back** button, takes you back up.
 7. **Check folder totals.** The sidebar lists folders sorted largest first. Select a folder to see its size, file count, and breakdown by file type in the inspector on the right, or click a file in the treemap to see its details.
@@ -80,7 +80,7 @@ MacDirStat only moves items to the Trash, after you confirm, so you can restore 
 ## Features
 
 - **Interactive treemap.** Every file is drawn as a rectangle sized by its disk usage, nested inside titled folder frames, using the squarified treemap layout. Choose how many levels open with More Detail and Less Detail. Large files and folders stand out at a glance, and bigger rectangles are labeled with their name and size.
-- **Color-coded file types.** Files are colored by category: documents, images, video, audio, code, archives, applications, system, caches, and other.
+- **Color by type or by folder.** By type, files are colored by category: documents, images, video, audio, code, archives, applications, system, caches, and other. By folder, everything inside each top-level folder shares that folder's color.
 - **Folder tree sidebar.** Browse the folder hierarchy, sorted largest first, with each folder's size.
 - **Inspector panel.** Shows size, allocated size, file and folder counts, last-modified date, and a bar chart of what each folder contains by file type.
 - **Drill down.** Double-click a rectangle to focus the treemap on its folder, then go back up with the breadcrumb bar or the Back button.
@@ -160,7 +160,7 @@ If a parent folder of the selected scan path is cloud-only, the scan may fail wi
 
 ### What do the colors in the treemap mean?
 
-Colors show file type, based on the file extension. Rectangles get slightly darker the deeper they're nested.
+With **Color by Type**, the default, colors show file type, based on the file extension. Folders are gray frames, and a closed folder shows a thin bar of what it holds by type. With **Color by Folder** (in the **View** menu), each folder in the view gets its own color, shared by everything inside it. The colors follow light and dark mode.
 
 | Color | Category | Examples |
 | --- | --- | --- |
@@ -171,9 +171,9 @@ Colors show file type, based on the file extension. Rectangles get slightly dark
 | Purple | Code | Swift, Python, JavaScript, HTML, JSON |
 | Teal | Archives | ZIP, DMG, ISO, PKG, TAR |
 | Pink | Applications | DYLIB, SO, DLL, EXE, APK |
-| Light gray | System | PLIST, STRINGS, .DS_Store |
+| Gray | System | PLIST, STRINGS, .DS_Store |
 | Brown | Caches | CACHE, TMP, O, PYC, CLASS |
-| Gray | Other | Everything else, including files without an extension |
+| Gray (a second shade) | Other | Everything else, including files without an extension |
 
 ### Can MacDirStat scan external drives?
 

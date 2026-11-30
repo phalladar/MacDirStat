@@ -10,6 +10,7 @@ struct TreemapView: View {
     let treeVersion: Int
     let isBusy: Bool
     @Environment(AppState.self) private var appState
+    @Environment(\.colorSchemeContrast) private var contrast
 
     @State private var items: [TreemapItem] = []
     @State private var hoveredItemID: Int?
@@ -54,7 +55,9 @@ struct TreemapView: View {
                     zoomScale: zoomScale,
                     panOffset: panOffset,
                     showLabels: showLabels,
-                    sizeMetric: sizeMetric
+                    sizeMetric: sizeMetric,
+                    colorMode: appState.colorMode,
+                    contrast: contrast
                 )
 
                 TreemapSelectionOverlay(
@@ -153,7 +156,7 @@ struct TreemapView: View {
                 recomputeLayout(size: geometry.size)
             }
         }
-        .background(.black)
+        .background(Color(nsColor: .windowBackgroundColor))
 
         TreemapStatusBar(item: hoveredItem, sizeMetric: sizeMetric)
         }
@@ -266,7 +269,7 @@ struct TreemapView: View {
     }
 }
 
-/// Heavy canvas that renders all treemap items with fills, borders, labels.
+/// Heavy canvas that renders all treemap items with fills and labels.
 /// Extracted as a separate view so SwiftUI skips re-rendering it when only
 /// the hovered item changes.
 private struct TreemapBaseCanvas: View {
@@ -275,16 +278,19 @@ private struct TreemapBaseCanvas: View {
     let panOffset: CGPoint
     let showLabels: Bool
     let sizeMetric: SizeMetric
+    let colorMode: TreemapColorMode
+    let contrast: ColorSchemeContrast
 
     var body: some View {
         Canvas { context, size in
             let renderer = TreemapRenderer(
                 items: items,
-                hoveredItemID: nil,
                 zoomScale: zoomScale,
                 panOffset: panOffset,
                 showLabels: showLabels,
-                sizeMetric: sizeMetric
+                sizeMetric: sizeMetric,
+                colorMode: colorMode,
+                contrast: contrast
             )
             renderer.draw(in: &context, size: size)
         }
@@ -303,15 +309,9 @@ private struct TreemapHoverOverlay: View {
         Canvas { context, _ in
             guard let hoveredID = hoveredItemID,
                   let item = items.first(where: { $0.id == hoveredID }) else { return }
-
-            let screenRect = CGRect(
-                x: panOffset.x + item.rect.x * zoomScale,
-                y: panOffset.y + item.rect.y * zoomScale,
-                width: item.rect.width * zoomScale,
-                height: item.rect.height * zoomScale
-            )
-            let path = Path(roundedRect: screenRect.insetBy(dx: 0.5, dy: 0.5), cornerRadius: 1)
-            context.fill(path, with: .color(.white.opacity(0.25)))
+            let rect = TreemapRenderer.screenRect(of: item.rect, zoomScale: zoomScale, panOffset: panOffset,
+                                                  scale: context.environment.displayScale)
+            context.fill(TreemapRenderer.outline(of: item, in: rect), with: .color(.white.opacity(0.25)))
         }
         .allowsHitTesting(false)
     }
@@ -327,20 +327,16 @@ private struct TreemapSelectionOverlay: View {
         Canvas { context, size in
             guard let id = selectedItemID, items.indices.contains(id) else { return }
             let item = items[id]
-            let rect = CGRect(
-                x: panOffset.x + item.rect.x * zoomScale,
-                y: panOffset.y + item.rect.y * zoomScale,
-                width: item.rect.width * zoomScale,
-                height: item.rect.height * zoomScale
-            )
+            let rect = TreemapRenderer.screenRect(of: item.rect, zoomScale: zoomScale, panOffset: panOffset,
+                                                  scale: context.environment.displayScale)
             // A smaller-items block stands for its folder but isn't it, so it dims nothing. A folder
             // outside the zoomed-in view isn't dimmed around either, or the whole view would go dark.
             if item.node.isDirectory && !item.isSmallerItems && rect.intersects(CGRect(origin: .zero, size: size)) {
                 var outside = Path(CGRect(origin: .zero, size: size))
-                outside.addRect(rect)
+                outside.addPath(TreemapRenderer.outline(of: item, in: rect))
                 context.fill(outside, with: .color(.black.opacity(0.55)), style: FillStyle(eoFill: true))
             }
-            context.stroke(Path(rect.insetBy(dx: 1, dy: 1)), with: .color(.white), lineWidth: 2)
+            context.stroke(TreemapRenderer.outline(of: item, in: rect, inset: 1), with: .color(.white), lineWidth: 2)
         }
         .allowsHitTesting(false)
     }

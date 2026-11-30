@@ -74,6 +74,16 @@ struct TreemapCommands: Commands {
                 .disabled(!appState.canLessDetail)
 
             Divider()
+
+            Picker("Color", selection: Bindable(appState).colorMode) {
+                Text("Color by Type").tag(TreemapColorMode.type)
+                Text("Color by Folder").tag(TreemapColorMode.folder)
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+            .disabled(!appState.hasTree)
+
+            Divider()
         }
     }
 }
