@@ -102,6 +102,7 @@ MacDirStat only moves items to the Trash, after you confirm, so you can restore 
 - **Inspector panel.** Shows size, allocated size, file and folder counts, last-modified date, and a bar chart of what each folder contains by file type.
 - **Drill down.** Double-click a rectangle to focus the treemap on its folder, then go back up with the breadcrumb bar or the Back button. Opening, closing, and drilling animate, unless Reduce Motion is on.
 - **Zoom and pan.** Zoom with the scroll wheel or a trackpad pinch. Pan by dragging with the middle mouse button.
+- **VoiceOver.** The treemap's folders, smaller-items blocks, and largest files are VoiceOver elements, with actions to open, close, and enter folders.
 - **File Size or Allocated Size.** Allocated Size is the default. Switch to File Size to see logical content sizes, including online-only files.
 - **Cloud-aware scanning.** File Provider placeholders (including OneDrive, synced SharePoint libraries, iCloud Drive, and other providers using macOS dataless files) are measured without downloading their contents. Cloud-only folders are skipped and marked as incomplete.
 - **Drive overview.** The start screen shows your mounted drives with their used and available space, or you can scan any folder.

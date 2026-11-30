@@ -1,4 +1,10 @@
+import OSLog
 import SwiftUI
+
+/// Points of Interest intervals for Instruments: "layout" and "draw".
+enum TreemapSignposts {
+    static let signposter = OSSignposter(subsystem: "MacDirStat", category: .pointsOfInterest)
+}
 
 struct TreemapView: View {
     let root: FileNode
@@ -31,7 +37,8 @@ struct TreemapView: View {
     /// From the previous layout to `items`, while it runs; hit testing already uses `items`.
     @State private var transition: TreemapTransition?
     @State private var transitionStart = Date()
-    /// Bumped with every new layout, so the selection travels only between items of one layout.
+    /// Bumped with every new layout, so the selection travels only within one layout and the
+    /// accessibility layer rebuilds only then.
     @State private var layoutGeneration = 0
 
     private var hoveredItem: TreemapItem? {
@@ -85,8 +92,8 @@ struct TreemapView: View {
                     baseCanvas(items: items, opacities: nil)
                 }
 
-                // The selection traces `items`, where a transition ends, and waits there, so a
-                // folder's dim stays on while it opens.
+                // Both overlays trace `items`, where the transition ends. The selection waits there,
+                // so a folder's dim stays on while it opens; the hover comes back once it lands.
                 TreemapSelectionOverlay(
                     items: items,
                     selection: selection,
@@ -97,8 +104,7 @@ struct TreemapView: View {
 
                 // Lightweight hover overlay — redraws only the single highlight rect
                 TreemapHoverOverlay(
-                    items: items,
-                    hoveredItemID: transition == nil ? hoveredItemID : nil,
+                    item: transition == nil ? hoveredItem : nil,
                     zoomScale: zoomScale,
                     panOffset: panOffset
                 )
@@ -107,6 +113,15 @@ struct TreemapView: View {
                 if showLabels, let item = hoveredItem {
                     TreemapTooltipLayer(cursor: cursor, item: item, root: root, sizeMetric: sizeMetric)
                 }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Treemap")
+            .accessibilityChildren {
+                // Zoom and pan move the whole layer, so they don't re-evaluate its elements.
+                TreemapAccessibilityLayer(generation: layoutGeneration, items: items, root: root, sizeMetric: sizeMetric)
+                    .equatable()
+                    .scaleEffect(zoomScale, anchor: .topLeading)
+                    .offset(x: panOffset.x, y: panOffset.y)
             }
             .onContinuousHover { phase in
                 switch phase {
@@ -277,8 +292,7 @@ struct TreemapView: View {
             }
             cursor.clickedNode = item.node
             switch item.kind {
-            // Only where the layout would open it (room, something inside); elsewhere it just selects.
-            case .closedFolder where item.rect.fits(TreemapMetrics.openByHand) && drillDownTarget(for: item.node) != nil:
+            case .closedFolder where Self.opensInPlace(item, shown: root, sizeMetric: sizeMetric):
                 appState.setFolderOpen(item.node, true)
                 onSelect(item.node)
             case .openFolder where isOnChevron(point, of: item, zoomScale: zoomScale):
@@ -291,6 +305,13 @@ struct TreemapView: View {
         default:
             break
         }
+    }
+
+    /// A closed folder opens in place only where the layout would open it: with room for its
+    /// children and something inside. Elsewhere a click, or VoiceOver's action, just selects it.
+    static func opensInPlace(_ item: TreemapItem, shown root: FileNode, sizeMetric: SizeMetric) -> Bool {
+        item.kind == .closedFolder && item.rect.fits(TreemapMetrics.openByHand)
+            && drillDownTarget(for: item.node, shown: root, sizeMetric: sizeMetric) != nil
     }
 
     private func drillDownTarget(for node: FileNode) -> FileNode? {
@@ -325,8 +346,10 @@ struct TreemapView: View {
             guard !Task.isCancelled else { return }
             let engine = TreemapLayoutEngine()
             let bounds = TreemapRect(x: 0, y: 0, width: Double(size.width), height: Double(size.height))
+            let interval = TreemapSignposts.signposter.beginInterval("layout")
             let newItems = engine.layout(root: root, in: bounds, sizeMetric: metric,
                                          detailLevel: level, overrides: overrides, showsFolders: showsFolders)
+            TreemapSignposts.signposter.endInterval("layout", interval)
             // A smallerItems item shares its folder's node, so it goes in a map of its own.
             var index: [ObjectIdentifier: Int] = [:], smaller: [ObjectIdentifier: Int] = [:]
             index.reserveCapacity(newItems.count)
@@ -370,6 +393,84 @@ func isOnChevron(_ point: CGPoint, of item: TreemapItem, zoomScale: CGFloat = 1)
         && point.x < item.rect.x + 16 / zoomScale
 }
 
+/// What VoiceOver reads of the treemap: every folder frame, and only the largest files and
+/// smaller-items blocks, which number thousands without folders shown. Groups aren't drawn, so
+/// they aren't read; the sidebar selects those folders.
+enum TreemapAccessibility {
+    static let maxBlocks = 200
+
+    /// The items to expose, in drawing order, so a folder's contents follow it.
+    static func items(of items: [TreemapItem]) -> [TreemapItem] {
+        let blocks = items.filter { $0.kind == .file || $0.isSmallerItems }
+        let kept = blocks.count > maxBlocks
+            ? Set(blocks.sorted { $0.rect.area > $1.rect.area }.prefix(maxBlocks).map(\.id)) : nil
+        return items.filter { item in
+            switch item.kind {
+            case .openFolder, .closedFolder: true
+            case .group: false
+            case .file, .smallerItems: kept?.contains(item.id) ?? true
+            }
+        }
+    }
+
+    /// "Library, folder, 266 GB, closed", "1,234 smaller items, 5 KB" or "notes.txt, 4 KB".
+    static func label(of item: TreemapItem, sizeMetric: SizeMetric) -> String {
+        let name = item.node.name, size = ByteFormatter.string(from: item.node.size(for: sizeMetric))
+        return switch item.kind {
+        case .openFolder: "\(name), folder, \(size), open"
+        case .closedFolder: "\(name), folder, \(size), closed"
+        case .group: "\(name), folder, \(size)"
+        case .smallerItems(let count, let blockSize):
+            "\(count.formatted()) smaller items, \(ByteFormatter.string(from: blockSize))"
+        case .file: "\(name), \(size)"
+        }
+    }
+}
+
+/// The treemap's accessibility elements at zoom 1×, over the items they describe. Equal while the
+/// layout is the same, so hover and transition ticks, which re-run the treemap's body, skip it.
+struct TreemapAccessibilityLayer: View, Equatable {
+    let generation: Int
+    let items: [TreemapItem]
+    let root: FileNode
+    let sizeMetric: SizeMetric
+    @Environment(AppState.self) private var appState
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.generation == rhs.generation && lhs.sizeMetric == rhs.sizeMetric
+    }
+
+    var body: some View {
+        ZStack {
+            ForEach(TreemapAccessibility.items(of: items)) { item in
+                let node = item.node, rect = item.rect
+                let opens = TreemapView.opensInPlace(item, shown: root, sizeMetric: sizeMetric)
+                Color.clear
+                    .frame(width: rect.width, height: rect.height)
+                    .position(x: rect.x + rect.width / 2, y: rect.y + rect.height / 2)
+                    .accessibilityElement()
+                    .accessibilityLabel(TreemapAccessibility.label(of: item, sizeMetric: sizeMetric))
+                    .accessibilityAction {
+                        // Like a click: a closed folder with room and contents opens in place; everything selects.
+                        guard node.isInSubtree(of: root) else { return }
+                        if opens { appState.setFolderOpen(node, true) }
+                        appState.selectedNode = node
+                    }
+                    .accessibilityActions {
+                        switch item.kind {
+                        case .closedFolder where opens: Button("Open") { appState.setFolderOpen(node, true) }
+                        case .openFolder: Button("Close") { appState.setFolderOpen(node, false) }
+                        case .closedFolder, .group, .file, .smallerItems: EmptyView()
+                        }
+                        if let target = TreemapView.drillDownTarget(for: node, shown: root, sizeMetric: sizeMetric) {
+                            Button("Enter") { appState.drillDown(to: target) }
+                        }
+                    }
+            }
+        }
+    }
+}
+
 /// Heavy canvas that renders all treemap items with fills and labels.
 /// Extracted as a separate view so SwiftUI skips re-rendering it when only
 /// the hovered item changes.
@@ -384,7 +485,11 @@ private struct TreemapBaseCanvas: View {
     let contrast: ColorSchemeContrast
 
     var body: some View {
-        Canvas { context, size in
+        // Rasterized off the main thread, which otherwise pays about the draw's cost again. Not
+        // opaque: gaps and rounded corners show the background.
+        Canvas(rendersAsynchronously: true) { context, size in
+            let interval = TreemapSignposts.signposter.beginInterval("draw")
+            defer { TreemapSignposts.signposter.endInterval("draw", interval) }
             let renderer = TreemapRenderer(
                 items: items,
                 zoomScale: zoomScale,
@@ -403,15 +508,13 @@ private struct TreemapBaseCanvas: View {
 /// Lightweight overlay that draws only the hover highlight rectangle.
 /// Re-renders on every hover change but only paints a single translucent rect.
 private struct TreemapHoverOverlay: View {
-    let items: [TreemapItem]
-    let hoveredItemID: Int?
+    let item: TreemapItem?
     let zoomScale: CGFloat
     let panOffset: CGPoint
 
     var body: some View {
         Canvas { context, _ in
-            guard let hoveredID = hoveredItemID,
-                  let item = items.first(where: { $0.id == hoveredID }) else { return }
+            guard let item else { return }
             let rect = TreemapRenderer.screenRect(of: item.rect, zoomScale: zoomScale, panOffset: panOffset,
                                                   scale: context.environment.displayScale)
             context.fill(TreemapRenderer.outline(of: item, in: rect), with: .color(.white.opacity(0.25)))
