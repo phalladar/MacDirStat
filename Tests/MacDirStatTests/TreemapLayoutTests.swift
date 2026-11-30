@@ -225,3 +225,20 @@ private func mixedTree() -> FileNode {
     #expect(items.map(\.depth).max() == TreemapMetrics.maxDepth)
     #expect(items.last?.kind == .closedFolder)
 }
+
+@Test func branchIndexFollowsDepthOneAncestor() {
+    // Unsorted on purpose: branches follow the size order.
+    let root = tree(.folder([
+        .file(50_000),
+        .folder([.file(100_000), .file(80_000)]),
+        .folder([.file(400_000), .folder([.file(300_000), .file(200_000)])]),
+    ]))
+    let items = lay(root)
+    let big = root.children[2], middle = root.children[1], file = root.children[0]
+    for item in items {
+        let expected = item.node.isInSubtree(of: big) ? 0 : item.node.isInSubtree(of: middle) ? 1 : 2
+        #expect(item.branch == expected)
+    }
+    #expect(item(file, in: items)?.branch == 2)
+    #expect(items.contains { $0.depth == 3 && $0.branch == 0 })
+}
