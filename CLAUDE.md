@@ -38,6 +38,8 @@ Scan flow: User picks folder → **ScanCoordinator** launches **FileScanner** �
   - `TreemapRenderer.swift` — Canvas drawing. System category colors on the window background, graphite folder frames, rounded pixel-snapped shapes; color by type or by folder branch
   - `TreemapView.swift` — Hit testing; click opens a closed folder in place, ▾ closes, double click drills in; hover and context menu
   - `TreemapTransition.swift` — 250 ms move and fade between layouts on open, close and navigation
+  - `TreemapSelection.swift` — selection overlay: accent ring and shadow, a scrim outside a selected folder; travels between items of one layout
+  - `TreemapTooltip.swift` — hover card: size, path, folder makeup
   - `ZoomPanOverlay.swift` — scroll, pinch, and middle-drag zoom/pan
 - **Views/** — `ContentView` (NavigationSplitView: sidebar tree + center treemap + inspector), `WelcomeView` (volume list with usage bars, Full Disk Access banner), `ScanProgressView`, `DirectoryTreeView` (List of DisclosureGroups whose expansion lives in AppState, so treemap navigation can expand and scroll the sidebar), `DetailPanelView` (metadata + category breakdown), `SizeSparkline` (sidebar bar: share of the parent folder, split by category)
 - **Utilities/** — `ByteFormatter` (human-readable sizes), `FolderPicker` (shared NSOpenPanel), `FullDiskAccess` (permission probe and System Settings link), `FileActions` (Reveal in Finder and Copy Path for the inspector, sidebar and treemap menus)
