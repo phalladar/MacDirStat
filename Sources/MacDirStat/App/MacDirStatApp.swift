@@ -62,11 +62,15 @@ struct OpenFolderCommands: Commands {
     }
 }
 
-/// The treemap's View menu items, which act on the shared `AppState`.
+/// The treemap's View menu items. Detail, color, Back and the inspector live in the shared
+/// `AppState`; zoom and rescan belong to a window, so they come from the key window's focused values.
 struct TreemapCommands: Commands {
     let appState: AppState
+    @FocusedValue(\.resetZoomAction) private var resetZoom
+    @FocusedValue(\.rescanAction) private var rescan
 
     var body: some Commands {
+        let hasTree = appState.hasTree
         CommandGroup(before: .sidebar) {
             Button("More Detail") { appState.moreDetail() }
                 .disabled(!appState.canMoreDetail)
@@ -75,7 +79,7 @@ struct TreemapCommands: Commands {
             Button("Collapse All") { appState.collapseAll() }
                 .disabled(!appState.canCollapseAll)
             Toggle("Show Folders", isOn: Bindable(appState).showsFolders)
-                .disabled(!appState.hasTree)
+                .disabled(!hasTree)
 
             Divider()
 
@@ -85,7 +89,24 @@ struct TreemapCommands: Commands {
             }
             .pickerStyle(.inline)
             .labelsHidden()
-            .disabled(!appState.hasTree)
+            .disabled(!hasTree)
+
+            Divider()
+
+            Button("Actual Size") { resetZoom?() }
+                .keyboardShortcut("0")
+                .disabled(resetZoom == nil)
+            Button("Back") { appState.navigateUp() }
+                .keyboardShortcut("[")
+                .disabled(!hasTree || appState.treemapRoot?.parent == nil)
+            Button("Rescan") { rescan?() }
+                .keyboardShortcut("r")
+                .disabled(rescan == nil)
+
+            Divider()
+
+            Button(appState.showInspector ? "Hide Inspector" : "Show Inspector", action: appState.toggleInspector)
+                .keyboardShortcut("i", modifiers: [.command, .option])
 
             Divider()
         }
