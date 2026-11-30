@@ -18,9 +18,8 @@ struct ContentView: View {
                 )
                     .navigationSplitViewColumnWidth(min: 200, ideal: 300, max: 400)
             } else {
-                Text("No data")
-                    .foregroundStyle(.secondary)
-                    .frame(maxHeight: .infinity)
+                EmptyState(title: "No Scan", systemImage: "internaldrive",
+                           description: "Choose a drive or folder to see what takes up space.")
             }
         } detail: {
             ZStack {
@@ -103,9 +102,8 @@ struct ContentView: View {
                 DetailPanelView(node: selected, sizeMetric: appState.sizeMetric, treeVersion: appState.treeVersion)
                     .inspectorColumnWidth(min: 250, ideal: 300, max: 400)
             } else {
-                Text("Select an item to view details")
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                EmptyState(title: "No Selection", systemImage: "info.circle",
+                           description: "Select a folder or file to see its details.")
             }
         }
         .onExitCommand {
@@ -310,5 +308,26 @@ extension FocusedValues {
     var resetZoomAction: (() -> Void)? {
         get { self[ResetZoomActionKey.self] }
         set { self[ResetZoomActionKey.self] = newValue }
+    }
+}
+
+// MARK: - Empty State
+
+/// A column with nothing to show, as quiet as a line of secondary text: a small icon, the title
+/// at body size, and a caption.
+private struct EmptyState: View {
+    let title: String, systemImage: String, description: String
+
+    var body: some View {
+        VStack(spacing: 4) {
+            Image(systemName: systemImage).font(.title3)
+            Text(title)
+            Text(description).font(.caption).foregroundStyle(.tertiary)
+        }
+        .foregroundStyle(.secondary)
+        .multilineTextAlignment(.center)
+        .padding(.horizontal, 16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityElement(children: .combine)
     }
 }
