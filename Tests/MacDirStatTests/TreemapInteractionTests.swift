@@ -139,3 +139,20 @@ import Testing
     let file = TreemapItem(id: 1, node: folder.children[0], rect: block.rect, depth: 3, kind: .file, branch: 0)
     #expect(smallerItemsHint(for: file, shown: root, sizeMetric: .allocatedSize) == nil)
 }
+
+@MainActor @Test func flatSelectionRingsTheFoldersGroup() {
+    let root = FileNode(inode: 1, name: "root", isDirectory: true)
+    let folder = FileNode(inode: 2, name: "f", isDirectory: true)
+    root.addChild(folder)
+    for inode in 3...4 { folder.addChild(FileNode(inode: UInt64(inode), name: "a\(inode)", isDirectory: false, ownSize: 10, allocatedSize: 10)) }
+    root.addChild(FileNode(inode: 5, name: "b", isDirectory: false, ownSize: 30, allocatedSize: 30))
+    root.computeAggregates()
+    let items = TreemapLayoutEngine().layout(root: root, in: TreemapRect(x: 0, y: 0, width: 400, height: 300),
+                                             sizeMetric: .allocatedSize, detailLevel: 3, overrides: [:], showsFolders: false)
+    let index = Dictionary(uniqueKeysWithValues: items.filter { !$0.isSmallerItems }.map { (ObjectIdentifier($0.node), $0.id) })
+    // Without folders shown, a folder is a group item, so selection rings it and dims around it.
+    let id = TreemapView.selectedItemID(of: folder, shown: root, items: index, smallerItems: [:])!
+    #expect(items[id].kind == .group && items[id].node === folder)
+    #expect(TreemapView.dimsAround(items[id], selected: folder))
+    #expect(TreemapView.selectedItemID(of: root, shown: root, items: index, smallerItems: [:]) == nil)
+}

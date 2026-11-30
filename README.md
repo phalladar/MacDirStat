@@ -80,6 +80,7 @@ MacDirStat only moves items to the Trash, after you confirm, so you can restore 
 ## Features
 
 - **Interactive treemap.** Every file is drawn as a rectangle sized by its disk usage, nested inside titled folder frames, using the squarified treemap layout. Choose how many levels open with More Detail and Less Detail. Large files and folders stand out at a glance, and bigger rectangles are labeled with their name and size.
+- **Show Folders.** Turn it off in the **View** menu for the classic look: no frames, just every file down to the bottom.
 - **Color by type or by folder.** By type, files are colored by category: documents, images, video, audio, code, archives, applications, system, caches, and other. By folder, everything inside each top-level folder shares that folder's color.
 - **Folder tree sidebar.** Browse the folder hierarchy, sorted largest first, with each folder's size.
 - **Inspector panel.** Shows size, allocated size, file and folder counts, last-modified date, and a bar chart of what each folder contains by file type.

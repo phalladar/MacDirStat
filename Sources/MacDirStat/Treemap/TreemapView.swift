@@ -181,6 +181,9 @@ struct TreemapView: View {
             .onChange(of: appState.detailLevel) {
                 recomputeLayout(size: geometry.size)
             }
+            .onChange(of: appState.showsFolders) {
+                recomputeLayout(size: geometry.size)
+            }
             .onChange(of: appState.folderOverrides) {
                 recomputeLayout(size: geometry.size, animated: true)
             }
@@ -264,8 +267,9 @@ struct TreemapView: View {
     }
 
     /// Items are drawn in order, so the last one containing the point is the deepest one on top.
+    /// Groups aren't drawn, so the gaps between their blocks hit nothing.
     private func hitTestItem(at point: CGPoint) -> TreemapItem? {
-        items.last { $0.rect.contains(point: point) }
+        items.last { $0.kind != .group && $0.rect.contains(point: point) }
     }
 
     /// Every click of a double click lands here, so a single click acts at once instead of
@@ -288,7 +292,7 @@ struct TreemapView: View {
                 onSelect(item.node)
             case .openFolder where isOnChevron(point, of: item, zoomScale: zoomScale):
                 appState.setFolderOpen(item.node, false)
-            case .closedFolder, .openFolder, .file, .smallerItems:
+            case .closedFolder, .openFolder, .group, .file, .smallerItems:
                 onSelect(item.node) // a smallerItems item's node is the folder that holds them
             }
         case 2:
@@ -322,6 +326,7 @@ struct TreemapView: View {
         let metric = sizeMetric
         let level = appState.detailLevel
         let overrides = appState.folderOverrides
+        let showsFolders = appState.showsFolders
         let previous = appState.layoutTasks[layoutID]
         previous?.cancel()
         appState.layoutTasks[layoutID] = Task.detached { [root] in
@@ -331,7 +336,7 @@ struct TreemapView: View {
             let engine = TreemapLayoutEngine()
             let bounds = TreemapRect(x: 0, y: 0, width: Double(size.width), height: Double(size.height))
             let newItems = engine.layout(root: root, in: bounds, sizeMetric: metric,
-                                         detailLevel: level, overrides: overrides)
+                                         detailLevel: level, overrides: overrides, showsFolders: showsFolders)
             // A smallerItems item shares its folder's node, so it goes in a map of its own.
             var index: [ObjectIdentifier: Int] = [:], smaller: [ObjectIdentifier: Int] = [:]
             index.reserveCapacity(newItems.count)
