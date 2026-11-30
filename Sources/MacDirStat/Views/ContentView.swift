@@ -131,7 +131,7 @@ struct ContentView: View {
             }
         }
         .focusedSceneValue(\.openFolderAction, openFolder)
-        .focusedSceneValue(\.rescanAction, canRescan ? { rescan() } : nil)
+        .focusedSceneValue(\.rescanAction, canRescan ? { rescan(everything: $0) } : nil)
     }
 
     private struct VolumeSummaryKey: Equatable {
@@ -173,8 +173,10 @@ struct ContentView: View {
         }
 
         ToolbarItem(placement: .navigation) {
-            Button("Rescan", systemImage: "arrow.clockwise") { rescan() }
-            .help("Rescan everything")
+            Button("Rescan", systemImage: "arrow.clockwise") {
+                rescan(everything: NSEvent.modifierFlags.contains(.option))
+            }
+            .help("Rescan the shown folder (⌥ for everything)")
             .disabled(!canRescan)
         }
 
@@ -242,9 +244,14 @@ struct ContentView: View {
         appState.scanStatus == .completed && appState.busyID == nil
     }
 
-    private func rescan() {
-        guard let root = appState.rootNode else { return }
-        coordinator?.startScan(path: root.path)
+    /// Rescans the folder the treemap shows, or the whole scan when it shows the root or `everything` is set.
+    private func rescan(everything: Bool) {
+        guard let root = appState.rootNode, let shown = appState.treemapRoot else { return }
+        if everything || shown === root {
+            coordinator?.startScan(path: root.path)
+        } else {
+            coordinator?.rescan(shown)
+        }
     }
 
     /// The welcome screen is showing while a scanned tree is still loaded.
@@ -327,7 +334,7 @@ struct ResetZoomActionKey: FocusedValueKey {
 }
 
 struct RescanActionKey: FocusedValueKey {
-    typealias Value = () -> Void
+    typealias Value = (_ everything: Bool) -> Void
 }
 
 extension FocusedValues {
@@ -351,8 +358,8 @@ extension FocusedValues {
         set { self[ResetZoomActionKey.self] = newValue }
     }
 
-    /// Rescans everything in the front window.
-    var rescanAction: (() -> Void)? {
+    /// Rescans the front window's shown folder, or everything when passed `true`.
+    var rescanAction: ((_ everything: Bool) -> Void)? {
         get { self[RescanActionKey.self] }
         set { self[RescanActionKey.self] = newValue }
     }

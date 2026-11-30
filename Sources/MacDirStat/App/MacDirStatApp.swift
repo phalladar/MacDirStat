@@ -99,8 +99,11 @@ struct TreemapCommands: Commands {
             Button("Back") { appState.navigateUp() }
                 .keyboardShortcut("[")
                 .disabled(!hasTree || appState.treemapRoot?.parent == nil)
-            Button("Rescan") { rescan?() }
+            Button(appState.treemapRoot.map { "Rescan \u{201C}\($0.displayName)\u{201D}" } ?? "Rescan") { rescan?(false) }
                 .keyboardShortcut("r")
+                .disabled(rescan == nil)
+            Button("Rescan Everything") { rescan?(true) }
+                .keyboardShortcut("r", modifiers: [.command, .shift])
                 .disabled(rescan == nil)
 
             Divider()

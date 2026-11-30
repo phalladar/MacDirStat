@@ -74,7 +74,7 @@ To uninstall, quit MacDirStat and drag it from Applications to the Trash, or run
 6. **Drill into a folder.** Double-click a folder to show just that folder, or a file to show the folder it's in. The breadcrumb bar above the treemap, or the **Back** button, takes you back up.
 7. **Zoom in on crowded areas** with the scroll wheel, a trackpad pinch, or the zoom buttons in the toolbar. Drag with the middle mouse button to pan, and press ⌘0 to go back to actual size.
 8. **Check folder totals.** The sidebar lists folders sorted largest first. Select a folder to see its size, file count, and breakdown by file type in the inspector on the right, or click a file in the treemap to see its details.
-9. **Act on what you find.** Right-click a file or folder and choose **Move to Trash…**, or **Reveal in Finder** to look at it first. The totals update without a rescan. After changing a folder in Finder, right-click it in the sidebar and choose **Rescan Folder**, or click **Rescan** in the toolbar to scan everything again.
+9. **Act on what you find.** Right-click a file or folder and choose **Move to Trash…**, or **Reveal in Finder** to look at it first. The totals update without a rescan. After changing files in Finder, click **Rescan** in the toolbar to rescan the folder the treemap shows, or right-click a folder in the sidebar and choose **Rescan Folder**. Hold Option while clicking **Rescan** to scan everything again.
 
 ### Keyboard shortcuts
 
@@ -83,7 +83,8 @@ To uninstall, quit MacDirStat and drag it from Applications to the Trash, or run
 | ⌘O | Open a folder to scan |
 | ⌘0 | Actual size (undo zoom) |
 | ⌘[ | Back to the parent folder |
-| ⌘R | Rescan everything |
+| ⌘R | Rescan the folder the treemap shows |
+| ⇧⌘R | Rescan everything |
 | ⌥⌘I | Show or hide the inspector |
 
 The **View** menu also has **Collapse All**, **Show Folders**, and **Color by Type** / **Color by Folder**.
