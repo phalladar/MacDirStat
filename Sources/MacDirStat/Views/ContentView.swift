@@ -165,7 +165,7 @@ struct ContentView: View {
             Menu {
                 Button("Open Folder...") { openFolder() }
             } label: {
-                Label("Scan Drive", systemImage: "internaldrive")
+                Label("New Scan", systemImage: "internaldrive")
             } primaryAction: {
                 selectAndScan()
             }
