@@ -3,9 +3,6 @@ import SwiftUI
 struct ContentView: View {
     @Environment(AppState.self) private var appState
     @State private var coordinator: ScanCoordinator?
-    @FocusedValue(\.zoomInAction) private var zoomIn
-    @FocusedValue(\.zoomOutAction) private var zoomOut
-    @FocusedValue(\.resetZoomAction) private var resetZoom
     /// The scanned volume's usage for the status bar.
     @State private var volumeSummary = ""
 
@@ -130,6 +127,13 @@ struct ContentView: View {
                 coordinator = ScanCoordinator(appState: appState)
             }
         }
+        .background {
+            // ⌘= beside the View menu's ⌘+, which AppKit matches only with Shift held.
+            Button("", action: appState.moreDetail)
+                .keyboardShortcut("=")
+                .disabled(!appState.canMoreDetail)
+                .hidden()
+        }
         .focusedSceneValue(\.openFolderAction, openFolder)
         .focusedSceneValue(\.rescanAction, canRescan ? { rescan(everything: $0) } : nil)
     }
@@ -219,22 +223,6 @@ struct ContentView: View {
         }
 
         ToolbarItem(placement: .primaryAction) {
-            ControlGroup {
-                Button("Zoom Out", systemImage: "minus.magnifyingglass") { zoomOut?() }
-                    .help("Zoom Out")
-                    .disabled(zoomOut == nil)
-                Button("Actual Size", systemImage: "1.magnifyingglass") { resetZoom?() }
-                    .help("Actual Size")
-                    .disabled(resetZoom == nil)
-                Button("Zoom In", systemImage: "plus.magnifyingglass") { zoomIn?() }
-                    .help("Zoom In")
-                    .disabled(zoomIn == nil)
-            } label: {
-                Label("Zoom", systemImage: "magnifyingglass")
-            }
-        }
-
-        ToolbarItem(placement: .primaryAction) {
             Button("Inspector", systemImage: "sidebar.right", action: appState.toggleInspector)
                 .help(appState.showInspector ? "Hide Inspector" : "Show Inspector")
         }
@@ -321,14 +309,6 @@ struct OpenFolderActionKey: FocusedValueKey {
     typealias Value = () -> Void
 }
 
-struct ZoomInActionKey: FocusedValueKey {
-    typealias Value = () -> Void
-}
-
-struct ZoomOutActionKey: FocusedValueKey {
-    typealias Value = () -> Void
-}
-
 struct ResetZoomActionKey: FocusedValueKey {
     typealias Value = () -> Void
 }
@@ -341,16 +321,6 @@ extension FocusedValues {
     var openFolderAction: (() -> Void)? {
         get { self[OpenFolderActionKey.self] }
         set { self[OpenFolderActionKey.self] = newValue }
-    }
-
-    var zoomInAction: (() -> Void)? {
-        get { self[ZoomInActionKey.self] }
-        set { self[ZoomInActionKey.self] = newValue }
-    }
-
-    var zoomOutAction: (() -> Void)? {
-        get { self[ZoomOutActionKey.self] }
-        set { self[ZoomOutActionKey.self] = newValue }
     }
 
     var resetZoomAction: (() -> Void)? {

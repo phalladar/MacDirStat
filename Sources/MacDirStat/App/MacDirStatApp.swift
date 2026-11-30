@@ -73,8 +73,10 @@ struct TreemapCommands: Commands {
         let hasTree = appState.hasTree
         CommandGroup(before: .sidebar) {
             Button("More Detail") { appState.moreDetail() }
+                .keyboardShortcut("+")
                 .disabled(!appState.canMoreDetail)
             Button("Less Detail") { appState.lessDetail() }
+                .keyboardShortcut("-")
                 .disabled(!appState.canLessDetail)
             Button("Collapse All") { appState.collapseAll() }
                 .disabled(!appState.canCollapseAll)
