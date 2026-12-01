@@ -485,9 +485,8 @@ private struct TreemapBaseCanvas: View {
     let contrast: ColorSchemeContrast
 
     var body: some View {
-        // Rasterized off the main thread, which otherwise pays about the draw's cost again. Not
-        // opaque: gaps and rounded corners show the background.
-        Canvas(rendersAsynchronously: true) { context, size in
+        // Not opaque: gaps and rounded corners show the background.
+        Canvas { context, size in
             let interval = TreemapSignposts.signposter.beginInterval("draw")
             defer { TreemapSignposts.signposter.endInterval("draw", interval) }
             let renderer = TreemapRenderer(
