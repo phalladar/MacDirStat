@@ -249,7 +249,7 @@ struct TreemapView: View {
     /// hit: opening that folder in place may have put a different item under the cursor.
     private func click(at location: CGPoint) {
         switch NSApp.currentEvent?.clickCount ?? 1 {
-        case 1:
+        case ...1: // 0 is the mouse-up of a long press
             let point = screenToContent(location)
             // Items laid out before a trash can point at detached nodes; clicking those does nothing.
             guard let item = hitTestItem(at: point), item.node.isInSubtree(of: root) else {
@@ -268,7 +268,10 @@ struct TreemapView: View {
                 onSelect(item.node) // a smallerItems item's node is the folder that holds them
             }
         case 2:
-            if let node = cursor.clickedNode, let target = drillDownTarget(for: node) { onDrillDown(target) }
+            // Only on what the first click hit, or inside the folder it opened.
+            if let node = cursor.clickedNode,
+               hitTestItem(at: screenToContent(location))?.node.isInSubtree(of: node) == true,
+               let target = drillDownTarget(for: node) { onDrillDown(target) }
         default:
             break
         }
