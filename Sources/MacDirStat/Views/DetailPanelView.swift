@@ -48,6 +48,7 @@ struct DetailPanelView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 }
+                .accessibilityElement(children: .combine) // the size is read with what it measures
 
                 if node.isDirectory {
                     VStack(alignment: .leading, spacing: 6) {
@@ -166,5 +167,6 @@ struct DetailPanelView: View {
             Text(value).monospacedDigit()
         }
         .font(.callout)
+        .accessibilityElement(children: .combine) // read as "label, value", like LabeledContent
     }
 }
