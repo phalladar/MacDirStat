@@ -33,9 +33,7 @@ final class AppState {
     var scanStatus: ScanStatus = .idle
     var rootNode: FileNode?
     var treemapRoot: FileNode?
-    var selectedNode: FileNode? {
-        didSet { if let selectedNode { revealInTree(selectedNode) } }
-    }
+    var selectedNode: FileNode?
     var breadcrumbs: [FileNode] = []
     var sizeMetric: SizeMetric = .allocatedSize
     var showInspector: Bool = true
@@ -43,6 +41,8 @@ final class AppState {
     var detailLevel = 3
     static let detailRange = 1...8
     var colorMode: TreemapColorMode = .type
+    /// Folders the user opened or closed by hand in the treemap, by inode. Wins over the detail level.
+    private(set) var folderOverrides: [UInt64: Bool] = [:]
     private(set) var expandedIDs: Set<UInt64> = []
     /// Bumped when part of the tree is replaced in place, so views showing its totals refresh.
     private(set) var treeVersion = 0
@@ -67,6 +67,15 @@ final class AppState {
         scanStatus == .completed && treemapRoot != nil
     }
 
+    // Any write to an @Observable property notifies observers, even when nothing changes.
+    func setFolderOpen(_ node: FileNode, _ open: Bool) {
+        if folderOverrides[node.id] != open { folderOverrides[node.id] = open }
+    }
+
+    func collapseAll() { if !folderOverrides.isEmpty { folderOverrides = [:] } }
+
+    var canCollapseAll: Bool { hasTree && !folderOverrides.isEmpty }
+
     var canMoreDetail: Bool { hasTree && detailLevel < Self.detailRange.upperBound }
 
     var canLessDetail: Bool { hasTree && detailLevel > Self.detailRange.lowerBound }
@@ -80,8 +89,8 @@ final class AppState {
         return node.isDirectory ? node : node.parent
     }
 
-    /// Selection made in the sidebar. The treemap keeps its zoom unless the folder is outside
-    /// the folder it shows; then it moves to the folder's parent.
+    /// Selection made in the sidebar or the skipped-folders list. The treemap keeps its zoom unless
+    /// the folder is outside the folder it shows; then it moves to the folder's parent.
     func selectFromTree(_ node: FileNode) {
         selectedNode = node
         if let current = treemapRoot, !node.isInSubtree(of: current) {
@@ -90,6 +99,7 @@ final class AppState {
                 rebuildBreadcrumbs()
             }
         }
+        revealInTree(node)
     }
 
     func setExpanded(_ node: FileNode, _ expanded: Bool) {
@@ -173,6 +183,9 @@ final class AppState {
             selectedNode = node
             rebuildBreadcrumbs()
         }
+        revealInTree(node)
+        // The treemap now shows this folder's children, so the sidebar opens it too.
+        if !expandedIDs.contains(node.id) { expandedIDs.insert(node.id) }
     }
 
     func navigateTo(breadcrumb node: FileNode) {
@@ -181,6 +194,7 @@ final class AppState {
             selectedNode = node
             rebuildBreadcrumbs()
         }
+        revealInTree(node)
     }
 
     func navigateUp() {
@@ -190,6 +204,7 @@ final class AppState {
             selectedNode = parent
             rebuildBreadcrumbs()
         }
+        revealInTree(parent)
     }
 
     func setScanCompleted(root: FileNode) {
@@ -197,6 +212,7 @@ final class AppState {
         isIncompleteBannerDismissed = false
         treemapRoot = root
         selectedNode = root
+        folderOverrides = [:]
         skippedFolders = Self.collectSkippedFolders(in: root)
         scanStatus = .completed
         rebuildBreadcrumbs()
@@ -209,6 +225,7 @@ final class AppState {
         selectedNode = nil
         breadcrumbs = []
         expandedIDs = []
+        folderOverrides = [:]
         skippedFolders = []
     }
 

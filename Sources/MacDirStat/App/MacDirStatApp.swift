@@ -72,6 +72,8 @@ struct TreemapCommands: Commands {
                 .disabled(!appState.canMoreDetail)
             Button("Less Detail") { appState.lessDetail() }
                 .disabled(!appState.canLessDetail)
+            Button("Collapse All") { appState.collapseAll() }
+                .disabled(!appState.canCollapseAll)
 
             Divider()
 
