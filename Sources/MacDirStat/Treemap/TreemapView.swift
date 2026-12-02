@@ -9,6 +9,8 @@ struct TreemapView: View {
     let sizeMetric: SizeMetric
     let treeVersion: Int
     let isBusy: Bool
+    /// "Macintosh HD · 782 GB used · 81.9 GB free", shown in the status bar when nothing is hovered.
+    let volumeSummary: String
     @Environment(AppState.self) private var appState
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -30,10 +32,24 @@ struct TreemapView: View {
     /// From the previous layout to `items`, while it runs; hit testing already uses `items`.
     @State private var transition: TreemapTransition?
     @State private var transitionStart = Date()
+    /// Bumped with every new layout, so the selection travels only between items of one layout.
+    @State private var layoutGeneration = 0
 
     private var hoveredItem: TreemapItem? {
         guard let id = hoveredItemID, items.indices.contains(id) else { return nil }
         return items[id]
+    }
+
+    private var selection: TreemapSelectionOverlay.Selection? {
+        Self.selectedItemID(of: selectedNode, shown: root, items: itemIndexByNode, smallerItems: smallerItemsByFolder).map {
+            .init(generation: layoutGeneration, id: $0, dims: Self.dimsAround(items[$0], selected: selectedNode))
+        }
+    }
+
+    /// Only the selected folder's own frame or block dims the rest; never a smaller-items block
+    /// or an ancestor standing in for it, nor a file.
+    static func dimsAround(_ item: TreemapItem, selected: FileNode?) -> Bool {
+        item.node === selected && item.node.isDirectory && !item.isSmallerItems
     }
 
     /// The selected node's rectangle; the block it was folded into; or its nearest ancestor's, when
@@ -70,13 +86,15 @@ struct TreemapView: View {
                     baseCanvas(items: items, opacities: nil)
                 }
 
+                // The selection traces `items`, where a transition ends, and waits there, so a
+                // folder's dim stays on while it opens.
                 TreemapSelectionOverlay(
                     items: items,
-                    selectedItemID: Self.selectedItemID(of: selectedNode, shown: root, items: itemIndexByNode,
-                                                        smallerItems: smallerItemsByFolder),
+                    selection: selection,
                     zoomScale: zoomScale,
                     panOffset: panOffset
                 )
+                .equatable()
 
                 // Lightweight hover overlay — redraws only the single highlight rect
                 TreemapHoverOverlay(
@@ -85,10 +103,16 @@ struct TreemapView: View {
                     zoomScale: zoomScale,
                     panOffset: panOffset
                 )
+
+                // Hidden with the labels while zooming or panning.
+                if showLabels, let item = hoveredItem {
+                    TreemapTooltipLayer(cursor: cursor, item: item, root: root, sizeMetric: sizeMetric)
+                }
             }
             .onContinuousHover { phase in
                 switch phase {
                 case .active(let location):
+                    cursor.location = location
                     hoveredItemID = hitTestID(at: screenToContent(location))
                 case .ended:
                     hoveredItemID = nil
@@ -163,7 +187,7 @@ struct TreemapView: View {
         }
         .background(Color(nsColor: .windowBackgroundColor))
 
-        TreemapStatusBar(item: hoveredItem, sizeMetric: sizeMetric)
+        TreemapStatusBar(item: hoveredItem, volumeSummary: volumeSummary, sizeMetric: sizeMetric)
         }
         .focusedSceneValue(\.zoomInAction) {
             let center = CGPoint(x: lastSize.width / 2, y: lastSize.height / 2)
@@ -337,8 +361,11 @@ struct TreemapView: View {
                     transition = nil
                 }
                 items = newItems
+                layoutGeneration &+= 1
                 itemIndexByNode = index
                 smallerItemsByFolder = smaller
+                // The layout can move items under a still cursor, as when a click opens a folder.
+                if hoveredItemID != nil { hoveredItemID = hitTestID(at: screenToContent(cursor.location)) }
             }
         }
     }
@@ -349,12 +376,6 @@ struct TreemapView: View {
 func isOnChevron(_ point: CGPoint, of item: TreemapItem, zoomScale: CGFloat = 1) -> Bool {
     item.hasTitleStrip && item.rect.contains(point: point) && point.y < item.rect.y + TreemapMetrics.titleHeight
         && point.x < item.rect.x + 16 / zoomScale
-}
-
-/// What the last single click hit, for the double click that may follow. Weak, so it doesn't
-/// keep a replaced tree alive.
-@MainActor final class TreemapCursor {
-    weak var clickedNode: FileNode?
 }
 
 /// Heavy canvas that renders all treemap items with fills and labels.
@@ -407,35 +428,11 @@ private struct TreemapHoverOverlay: View {
     }
 }
 
-private struct TreemapSelectionOverlay: View {
-    let items: [TreemapItem]
-    let selectedItemID: Int?
-    let zoomScale: CGFloat
-    let panOffset: CGPoint
-
-    var body: some View {
-        Canvas { context, size in
-            guard let id = selectedItemID, items.indices.contains(id) else { return }
-            let item = items[id]
-            let rect = TreemapRenderer.screenRect(of: item.rect, zoomScale: zoomScale, panOffset: panOffset,
-                                                  scale: context.environment.displayScale)
-            // A smaller-items block stands for its folder but isn't it, so it dims nothing. A folder
-            // outside the zoomed-in view isn't dimmed around either, or the whole view would go dark.
-            if item.node.isDirectory && !item.isSmallerItems && rect.intersects(CGRect(origin: .zero, size: size)) {
-                var outside = Path(CGRect(origin: .zero, size: size))
-                outside.addPath(TreemapRenderer.outline(of: item, in: rect))
-                context.fill(outside, with: .color(.black.opacity(0.55)), style: FillStyle(eoFill: true))
-            }
-            context.stroke(TreemapRenderer.outline(of: item, in: rect, inset: 1), with: .color(.white), lineWidth: 2)
-        }
-        .allowsHitTesting(false)
-    }
-}
-
-/// Status bar showing hovered item path and size.
+/// Status bar showing the hovered item's path and size, or the scanned volume's usage.
 /// Extracted as a separate view so changes only redraw this text, not the canvases.
 private struct TreemapStatusBar: View {
     let item: TreemapItem?
+    let volumeSummary: String
     let sizeMetric: SizeMetric
 
     var body: some View {
@@ -452,7 +449,7 @@ private struct TreemapStatusBar: View {
                 Text(ByteFormatter.string(from: size))
                     .monospacedDigit()
             } else {
-                Text(" ")
+                Text(verbatim: volumeSummary.isEmpty ? " " : volumeSummary)
             }
         }
         .font(.caption)
