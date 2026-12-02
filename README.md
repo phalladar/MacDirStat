@@ -19,9 +19,9 @@ Or install with [Homebrew](https://formulae.brew.sh/cask/macdirstat):
 brew install --cask macdirstat
 ```
 
-![MacDirStat showing a treemap of a Mac's startup disk: nested, color-coded rectangles sized by disk usage, with the largest files labeled, next to an inspector panel listing total size, file count, and a breakdown by file type](screenshot.png)
+![MacDirStat showing a treemap of a Homebrew folder: gray folder frames with a name and size in each title, open three levels deep, with color bars that show what each closed folder holds. A sidebar lists the folders largest first, and an inspector shows the total size, file counts, and a breakdown by file type](screenshot.png)
 
-*Each rectangle is a file. Its area is how much space it uses, its color is its file type, and files are grouped inside their folders.*
+*Each frame is a folder, and each colored block is a file. Area shows how much space an item uses. Color shows the file type.*
 
 ## How to install MacDirStat
 

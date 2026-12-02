@@ -212,11 +212,18 @@ struct ContentView: View {
         }
 
         ToolbarItem(placement: .primaryAction) {
-            Picker("Size", selection: Bindable(appState).sizeMetric) {
-                ForEach(SizeMetric.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            Menu {
+                Picker("Size", selection: Bindable(appState).sizeMetric) {
+                    ForEach(SizeMetric.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
+            } label: {
+                Label(appState.sizeMetric.rawValue, systemImage: appState.sizeMetric.systemImage)
             }
-            .pickerStyle(.menu)
-            .help("Size Metric")
+            .help("Size Metric: \(appState.sizeMetric.rawValue)")
+            .accessibilityLabel("Size Metric")
+            .accessibilityValue(appState.sizeMetric.rawValue)
             .disabled(!appState.hasTree)
         }
 
