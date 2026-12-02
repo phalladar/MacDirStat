@@ -22,7 +22,6 @@ struct TreemapView: View {
     /// Each folder's smallerItems item, which itemIndexByNode leaves out since it shares the folder's node.
     @State private var smallerItemsByFolder: [ObjectIdentifier: Int] = [:]
     @State private var cursor = TreemapCursor()
-    @State private var lastSize: CGSize = .zero
     @State private var zoomScale: CGFloat = 1.0
     @State private var panOffset: CGPoint = .zero
     @State private var showLabels: Bool = true
@@ -192,14 +191,6 @@ struct TreemapView: View {
 
         TreemapStatusBar(item: hoveredItem, volumeSummary: volumeSummary, sizeMetric: sizeMetric)
         }
-        .focusedSceneValue(\.zoomInAction) {
-            let center = CGPoint(x: lastSize.width / 2, y: lastSize.height / 2)
-            performZoom(by: 0.3, centeredAt: center, viewSize: lastSize)
-        }
-        .focusedSceneValue(\.zoomOutAction) {
-            let center = CGPoint(x: lastSize.width / 2, y: lastSize.height / 2)
-            performZoom(by: -0.3, centeredAt: center, viewSize: lastSize)
-        }
         .focusedSceneValue(\.resetZoomAction) {
             zoomScale = 1.0
             panOffset = .zero
@@ -324,7 +315,6 @@ struct TreemapView: View {
         guard size.width > 0 && size.height > 0 else { return }
 
         let animated = animated && !reduceMotion
-        lastSize = size
 
         let metric = sizeMetric
         let level = appState.detailLevel
