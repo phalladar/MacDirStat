@@ -87,6 +87,12 @@ final class AppState {
 
     func lessDetail() { detailLevel = max(detailLevel - 1, Self.detailRange.lowerBound) }
 
+    func toggleInspector() {
+        // On macOS 27, animating the inspector beside the treemap's .contextMenu
+        // loops AppKit's constraint pass until it throws. Toggle without animation.
+        withTransaction(\.disablesAnimations, true) { showInspector.toggle() }
+    }
+
     var selectedDirectory: FileNode? {
         guard let node = selectedNode else { return nil }
         return node.isDirectory ? node : node.parent

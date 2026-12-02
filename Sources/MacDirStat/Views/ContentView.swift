@@ -3,11 +3,11 @@ import SwiftUI
 struct ContentView: View {
     @Environment(AppState.self) private var appState
     @State private var coordinator: ScanCoordinator?
-    /// The scanned volume's usage for the status bar.
-    @State private var volumeSummary = ""
     @FocusedValue(\.zoomInAction) private var zoomIn
     @FocusedValue(\.zoomOutAction) private var zoomOut
     @FocusedValue(\.resetZoomAction) private var resetZoom
+    /// The scanned volume's usage for the status bar.
+    @State private var volumeSummary = ""
 
     var body: some View {
         @Bindable var state = appState
@@ -119,69 +119,7 @@ struct ContentView: View {
                 appState.selectedNode = root
             }
         }
-        .toolbar {
-            ToolbarItemGroup(placement: .primaryAction) {
-                Button {
-                    if let path = appState.rootNode?.path {
-                        coordinator?.startScan(path: path)
-                    }
-                } label: {
-                    Label("Rescan", systemImage: "arrow.clockwise")
-                }
-                .disabled(appState.rootNode == nil)
-
-                Button {
-                    selectAndScan()
-                } label: {
-                    Label("Scan Drive", systemImage: "internaldrive.fill")
-                }
-
-                SizeMetricPicker(sizeMetric: $state.sizeMetric) {
-                    if appState.scanStatus == .idle, appState.rootNode != nil {
-                        appState.scanStatus = .completed
-                    }
-                }
-
-                Button {
-                    zoomIn?()
-                } label: {
-                    Label("Zoom In", systemImage: "plus.magnifyingglass")
-                }
-                .disabled(zoomIn == nil)
-
-                Button {
-                    zoomOut?()
-                } label: {
-                    Label("Zoom Out", systemImage: "minus.magnifyingglass")
-                }
-                .disabled(zoomOut == nil)
-
-                Button {
-                    resetZoom?()
-                } label: {
-                    Label("Reset Zoom", systemImage: "1.magnifyingglass")
-                }
-                .disabled(resetZoom == nil)
-
-                Button {
-                    // On macOS 27, animating the inspector beside the treemap's .contextMenu
-                    // loops AppKit's constraint pass until it throws. Toggle without animation.
-                    withTransaction(\.disablesAnimations, true) { appState.showInspector.toggle() }
-                } label: {
-                    Label("Inspector", systemImage: "sidebar.right")
-                }
-            }
-
-            ToolbarItem(placement: .navigation) {
-                if isWelcomeOverData || appState.treemapRoot?.parent != nil {
-                    Button {
-                        if isWelcomeOverData { showTreemap() } else { appState.navigateUp() }
-                    } label: {
-                        Label("Back", systemImage: "chevron.left")
-                    }
-                }
-            }
-        }
+        .toolbar { toolbar }
         // Read again after each scan, rescan or trash, so the free space doesn't go stale.
         .task(id: VolumeSummaryKey(root: appState.rootNode.map(ObjectIdentifier.init), version: appState.treeVersion)) {
             let path = appState.rootNode?.path
@@ -192,9 +130,8 @@ struct ContentView: View {
                 coordinator = ScanCoordinator(appState: appState)
             }
         }
-        .focusedSceneValue(\.openFolderAction, {
-            openFolder()
-        })
+        .focusedSceneValue(\.openFolderAction, openFolder)
+        .focusedSceneValue(\.rescanAction, canRescan ? { rescan(everything: $0) } : nil)
     }
 
     private struct VolumeSummaryKey: Equatable {
@@ -211,6 +148,110 @@ struct ContentView: View {
               let free = values.volumeAvailableCapacityForImportantUsage else { return "" }
         let used = ByteFormatter.string(from: Int64(total) - free)
         return "\(name) · \(used) used · \(ByteFormatter.string(from: free)) free"
+    }
+
+    @ToolbarContentBuilder private var toolbar: some ToolbarContent {
+        // Always there, only disabled, and Rescan's tooltip never changes: adding, removing or
+        // retitling an item lays the whole toolbar out again on every navigation.
+        ToolbarItem(placement: .navigation) {
+            Button("Back", systemImage: "chevron.left") {
+                if isWelcomeOverData { showTreemap() } else { appState.navigateUp() }
+            }
+            .help("Back")
+            .disabled(!isWelcomeOverData && (!appState.hasTree || appState.treemapRoot?.parent == nil))
+        }
+
+        ToolbarItem(placement: .navigation) {
+            Menu {
+                Button("Open Folder...") { openFolder() }
+            } label: {
+                Label("New Scan", systemImage: "internaldrive")
+            } primaryAction: {
+                selectAndScan()
+            }
+            .help("Choose a drive or folder to scan")
+        }
+
+        ToolbarItem(placement: .navigation) {
+            Button("Rescan", systemImage: "arrow.clockwise") {
+                rescan(everything: NSEvent.modifierFlags.contains(.option))
+            }
+            .help("Rescan the shown folder (⌥ for everything)")
+            .disabled(!canRescan)
+        }
+
+        ToolbarItem(placement: .primaryAction) {
+            ControlGroup {
+                Button("Less Detail", systemImage: "minus") { appState.lessDetail() }
+                    .help("Less Detail")
+                    .disabled(!appState.canLessDetail)
+                Button("More Detail", systemImage: "plus") { appState.moreDetail() }
+                    .help("More Detail")
+                    .disabled(!appState.canMoreDetail)
+            } label: {
+                Label("Detail", systemImage: "square.grid.3x3")
+            }
+        }
+
+        ToolbarItem(placement: .primaryAction) {
+            Picker("Color", selection: Bindable(appState).colorMode) {
+                Label("Color by Type", systemImage: "square.grid.2x2").help("Color by Type").tag(TreemapColorMode.type)
+                Label("Color by Folder", systemImage: "folder").help("Color by Folder").tag(TreemapColorMode.folder)
+            }
+            .pickerStyle(.segmented)
+            .labelStyle(.iconOnly)
+            .disabled(!appState.hasTree)
+        }
+
+        ToolbarItem(placement: .primaryAction) {
+            Toggle("Show Folders", systemImage: "rectangle.3.group", isOn: Bindable(appState).showsFolders)
+                .help("Show Folders")
+                .disabled(!appState.hasTree)
+        }
+
+        ToolbarItem(placement: .primaryAction) {
+            Picker("Size", selection: Bindable(appState).sizeMetric) {
+                ForEach(SizeMetric.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.menu)
+            .help("Size Metric")
+            .disabled(!appState.hasTree)
+        }
+
+        ToolbarItem(placement: .primaryAction) {
+            ControlGroup {
+                Button("Zoom Out", systemImage: "minus.magnifyingglass") { zoomOut?() }
+                    .help("Zoom Out")
+                    .disabled(zoomOut == nil)
+                Button("Actual Size", systemImage: "1.magnifyingglass") { resetZoom?() }
+                    .help("Actual Size")
+                    .disabled(resetZoom == nil)
+                Button("Zoom In", systemImage: "plus.magnifyingglass") { zoomIn?() }
+                    .help("Zoom In")
+                    .disabled(zoomIn == nil)
+            } label: {
+                Label("Zoom", systemImage: "magnifyingglass")
+            }
+        }
+
+        ToolbarItem(placement: .primaryAction) {
+            Button("Inspector", systemImage: "sidebar.right", action: appState.toggleInspector)
+                .help(appState.showInspector ? "Hide Inspector" : "Show Inspector")
+        }
+    }
+
+    private var canRescan: Bool {
+        appState.scanStatus == .completed && appState.busyID == nil
+    }
+
+    /// Rescans the folder the treemap shows, or the whole scan when it shows the root or `everything` is set.
+    private func rescan(everything: Bool) {
+        guard let root = appState.rootNode, let shown = appState.treemapRoot else { return }
+        if everything || shown === root {
+            coordinator?.startScan(path: root.path)
+        } else {
+            coordinator?.rescan(shown)
+        }
     }
 
     /// The welcome screen is showing while a scanned tree is still loaded.
@@ -234,35 +275,6 @@ struct ContentView: View {
     }
 }
 
-// MARK: - Size Metric Picker
-
-struct SizeMetricPicker: View {
-    @Binding var sizeMetric: SizeMetric
-    var onTap: () -> Void
-
-    var body: some View {
-        HStack(spacing: 0) {
-            ForEach(SizeMetric.allCases, id: \.self) { metric in
-                Button {
-                    sizeMetric = metric
-                    onTap()
-                } label: {
-                    Text(metric.rawValue)
-                        .font(.body)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 4)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(metric.rawValue)
-                .accessibilityAddTraits(sizeMetric == metric ? .isSelected : [])
-                .background(sizeMetric == metric ? Color.accentColor.opacity(0.2) : Color.clear)
-            }
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 6))
-        .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.secondary.opacity(0.3)))
-    }
-}
-
 // MARK: - Breadcrumb Bar
 
 struct BreadcrumbBar: View {
@@ -279,25 +291,31 @@ struct BreadcrumbBar: View {
                             .foregroundStyle(.tertiary)
                     }
 
+                    let isLast = index == breadcrumbs.count - 1
                     Button {
                         onNavigate(node)
                     } label: {
-                        Text(node.name)
+                        Text(node.displayName)
                             .font(.caption)
                             .lineLimit(1)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 2)
+                            .foregroundStyle(isLast ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+                            .background(isLast ? AnyShapeStyle(.tint.opacity(0.18)) : AnyShapeStyle(.quaternary),
+                                        in: Capsule())
                     }
                     .buttonStyle(.plain)
-                    .foregroundStyle(index == breadcrumbs.count - 1 ? .primary : .secondary)
+                    .help(node.path)
                 }
             }
             .padding(.horizontal, 12)
-            .padding(.vertical, 6)
+            .padding(.vertical, 5)
         }
         .background(.bar)
     }
 }
 
-// MARK: - Focused Value for Menu Commands
+// MARK: - Focused Values for Menu Commands
 
 struct OpenFolderActionKey: FocusedValueKey {
     typealias Value = () -> Void
@@ -313,6 +331,10 @@ struct ZoomOutActionKey: FocusedValueKey {
 
 struct ResetZoomActionKey: FocusedValueKey {
     typealias Value = () -> Void
+}
+
+struct RescanActionKey: FocusedValueKey {
+    typealias Value = (_ everything: Bool) -> Void
 }
 
 extension FocusedValues {
@@ -334,5 +356,11 @@ extension FocusedValues {
     var resetZoomAction: (() -> Void)? {
         get { self[ResetZoomActionKey.self] }
         set { self[ResetZoomActionKey.self] = newValue }
+    }
+
+    /// Rescans the front window's shown folder, or everything when passed `true`.
+    var rescanAction: ((_ everything: Bool) -> Void)? {
+        get { self[RescanActionKey.self] }
+        set { self[RescanActionKey.self] = newValue }
     }
 }
