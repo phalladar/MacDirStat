@@ -73,9 +73,9 @@ private func tree(_ spec: Spec) -> FileNode {
 private let screen = TreemapRect(x: 0, y: 0, width: 1200, height: 800)
 
 private func lay(_ root: FileNode, in bounds: TreemapRect = screen, level: Int = 3,
-                 overrides: [UInt64: Bool] = [:]) -> [TreemapItem] {
+                 overrides: [UInt64: Bool] = [:], showsFolders: Bool = true) -> [TreemapItem] {
     TreemapLayoutEngine().layout(root: root, in: bounds, sizeMetric: .allocatedSize,
-                                 detailLevel: level, overrides: overrides)
+                                 detailLevel: level, overrides: overrides, showsFolders: showsFolders)
 }
 
 private func item(_ node: FileNode, in items: [TreemapItem]) -> TreemapItem? {
@@ -202,7 +202,7 @@ private func mixedTree() -> FileNode {
     for bounds in [TreemapRect(x: 0, y: 0, width: 30, height: 12), TreemapRect(x: 0, y: 0, width: 200, height: 17)] {
         let items = lay(root, in: bounds, level: 8, overrides: everything)
         #expect(!items.isEmpty)
-        for item in items {
+        for item in items + lay(root, in: bounds, showsFolders: false) {
             #expect(item.rect.width >= 0 && item.rect.height >= 0)
             #expect(item.rect.width.isFinite && item.rect.height.isFinite)
         }
@@ -241,4 +241,86 @@ private func mixedTree() -> FileNode {
     }
     #expect(item(file, in: items)?.branch == 2)
     #expect(items.contains { $0.depth == 3 && $0.branch == 0 })
+}
+
+// MARK: - Show Folders off
+
+/// root → a → b → files, with an empty folder and a loose file beside a.
+private func flatTree() -> FileNode {
+    tree(.folder([
+        .folder([.folder((1...8).map { .file($0 * 10_000) }), .file(30_000), .file(20_000)]),
+        .folder([], own: 4096),
+        .file(60_000),
+    ]))
+}
+
+@Test func flatModeDrawsNoFolderFrames() {
+    let root = flatTree()
+    let empty = root.children.first { $0.children.isEmpty && $0.isDirectory }!
+    let items = lay(root, showsFolders: false)
+    #expect(!items.contains { $0.kind == .openFolder || $0.kind == .closedFolder })
+    // Folders with blocks are groups, each before its blocks; an empty folder is a plain block.
+    let a = root.children[0], b = a.children[0]
+    let groups: [UInt64] = items.filter { $0.kind == .group }.map(\.node.id)
+    #expect(groups == [a.id, b.id])
+    let aIndex: Int = items.firstIndex { $0.node === a }!, bIndex: Int = items.firstIndex { $0.node === b }!
+    #expect(bIndex > aIndex)
+    let folderBlocks: [UInt64] = items.filter { $0.node.isDirectory && $0.kind == .file }.map(\.node.id)
+    #expect(folderBlocks == [empty.id])
+    #expect(items.filter { $0.kind == .file }.count == 12)
+    #expect(items.map(\.depth).max() == 3)
+    #expect(items.enumerated().allSatisfy { $0.offset == $0.element.id })
+}
+
+@Test func flatModeIgnoresDetailAndOverrides() {
+    let root = flatTree()
+    let a = root.children[0]
+    func shape(_ items: [TreemapItem]) -> [[Double]] {
+        items.map { [Double($0.node.id), $0.rect.x, $0.rect.y, $0.rect.width, $0.rect.height, Double($0.depth)] }
+    }
+    let base = shape(lay(root, level: 1, showsFolders: false))
+    #expect(shape(lay(root, level: 8, showsFolders: false)) == base)
+    #expect(shape(lay(root, overrides: [a.id: false], showsFolders: false)) == base)
+}
+
+@Test func flatModeBlocksTileTheViewOneGapApart() {
+    // Grown by half the gap, the blocks of a nested layout tile the view exactly: every two
+    // neighbours sit one gap apart at any depth, with no margin added at a folder's edge.
+    let root = tree(.folder([.folder([.folder([.file(300), .file(200), .file(100)]), .file(250)]), .file(400)]))
+    let items = lay(root, showsFolders: false).filter { $0.kind != .group }
+    #expect(items.count == 5 && items.map(\.depth).max() == 3)
+    let half = TreemapMetrics.gap / 2, eps = 1e-9
+    let tiles = items.map { TreemapRect(x: $0.rect.x - half, y: $0.rect.y - half,
+                                        width: $0.rect.width + 2 * half, height: $0.rect.height + 2 * half) }
+    #expect(abs(tiles.reduce(0) { $0 + $1.area } - screen.area) < 1e-6 * screen.area)
+    for (i, a) in tiles.enumerated() {
+        #expect(a.x >= -eps && a.y >= -eps && a.x + a.width <= screen.width + eps && a.y + a.height <= screen.height + eps)
+        for b in tiles[(i + 1)...] {
+            let overlap = max(0, min(a.x + a.width, b.x + b.width) - max(a.x, b.x))
+                * max(0, min(a.y + a.height, b.y + b.height) - max(a.y, b.y))
+            #expect(overlap < eps)
+        }
+    }
+}
+
+@Test func flatModeStaysBounded() {
+    // One file per folder big enough for a block of its own; the 99 others fold.
+    let folders: [Spec] = (0..<500).map { (n: Int) -> Spec in
+        let small: [Spec] = (1..<100).map { (i: Int) -> Spec in .file(Int64(i % 7 + n % 13 + 1)) }
+        return .folder([.file(1_000)] + small)
+    }
+    let root = tree(.folder(folders))
+    let items = lay(root, showsFolders: false)
+    #expect(items.count < 10_000)
+    #expect(items.count > lay(root, level: 8).count)
+    #expect(items.filter { $0.kind == .file }.map(\.depth).min() == 2)
+    #expect(!items.contains { $0.kind == .openFolder })
+}
+
+@Test func flatModeStopsAtDepthCap() {
+    let (root, folders) = chain(40)
+    let items = lay(root, showsFolders: false)
+    #expect(items.count == TreemapMetrics.maxDepth && items.dropLast().allSatisfy { $0.kind == .group })
+    #expect(items.last!.node === folders[TreemapMetrics.maxDepth - 1])
+    #expect(items.last!.depth == TreemapMetrics.maxDepth && items.last!.kind == .file)
 }

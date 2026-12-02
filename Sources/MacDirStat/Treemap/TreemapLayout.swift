@@ -24,11 +24,15 @@ enum TreemapMetrics {
     static let openByHand = CGSize(width: 46, height: 40)
     static let titleMinimum = CGSize(width: 60, height: 36)
     static let smallerItemsArea = 144.0, maxDepth = 32
+    /// Without folders shown, files tile the whole view, so smaller ones get their own block.
+    static let smallerItemsAreaFlat = 64.0
 }
 
 struct TreemapItem: Identifiable, Sendable {
     enum Kind: Sendable, Equatable {
-        case file, openFolder, closedFolder, smallerItems(count: Int, size: Int64)
+        /// Without folders shown, `file` is also a folder with nothing to lay out: a plain block; a
+        /// folder that lays out blocks is a `group`, not drawn, under them.
+        case file, openFolder, closedFolder, group, smallerItems(count: Int, size: Int64)
     }
 
     let id: Int
@@ -49,7 +53,7 @@ struct TreemapItem: Identifiable, Sendable {
         switch kind {
         case .openFolder: true
         case .closedFolder: rect.fits(TreemapMetrics.titleMinimum)
-        case .file, .smallerItems: false
+        case .file, .group, .smallerItems: false
         }
     }
 }
@@ -57,10 +61,13 @@ struct TreemapItem: Identifiable, Sendable {
 struct TreemapLayoutEngine: Sendable {
     /// Lays out root's children, which have depth 1; root itself is not emitted. Parents come
     /// before their children, so the last item containing a point is the deepest one.
+    /// Without `showsFolders`, every folder opens to the depth cap as a `group` whose children fill
+    /// its cell; groups aren't drawn, and the smaller-items area is `smallerItemsAreaFlat`.
     func layout(root: FileNode, in bounds: TreemapRect, sizeMetric: SizeMetric,
-                detailLevel: Int, overrides: [UInt64: Bool]) -> [TreemapItem] {
+                detailLevel: Int, overrides: [UInt64: Bool], showsFolders: Bool = true) -> [TreemapItem] {
         guard bounds.width > 0, bounds.height > 0 else { return [] }
-        var pass = LayoutPass(metric: sizeMetric, detailLevel: detailLevel, overrides: overrides)
+        var pass = LayoutPass(metric: sizeMetric, detailLevel: detailLevel, overrides: overrides,
+                              showsFolders: showsFolders)
         pass.items.reserveCapacity(4096)
         let (children, total) = pass.childrenBySize(root)
         pass.place(children, total: total, of: root, in: bounds, depth: 1, branch: nil)
@@ -71,7 +78,12 @@ struct TreemapLayoutEngine: Sendable {
         let metric: SizeMetric
         let detailLevel: Int
         let overrides: [UInt64: Bool]
+        let showsFolders: Bool
         var items: [TreemapItem] = []
+
+        var smallerItemsArea: Double {
+            showsFolders ? TreemapMetrics.smallerItemsArea : TreemapMetrics.smallerItemsAreaFlat
+        }
 
         /// Children with a size, largest first, and their total. Scans leave them sorted by
         /// allocated size, so this is usually a slice of the children with no copy.
@@ -95,20 +107,20 @@ struct TreemapLayoutEngine: Sendable {
         }
 
         /// Lays out a folder's nonempty, sorted children in `content`. A sorted tail of at least
-        /// two children each smaller than the smaller-items area becomes one smallerItems item.
+        /// two children each smaller than the pass's smaller-items area becomes one smallerItems item.
         mutating func place(_ children: ArraySlice<FileNode>, total: Int64, of folder: FileNode,
                             in content: TreemapRect, depth: Int, branch: Int?) {
             guard !children.isEmpty, !Task.isCancelled else { return }
             let scale = content.area / Double(total)
 
             var sizes: [Double] = []
-            sizes.reserveCapacity(min(children.count, Int(content.area / TreemapMetrics.smallerItemsArea) + 2))
+            sizes.reserveCapacity(min(children.count, Int(content.area / smallerItemsArea) + 2))
             var head = children.startIndex
             var headTotal: Int64 = 0
             while head < children.endIndex {
                 let size = children[head].size(for: metric)
                 let area = Double(size) * scale
-                if area < TreemapMetrics.smallerItemsArea && children.endIndex - head >= 2 { break }
+                if area < smallerItemsArea && children.endIndex - head >= 2 { break }
                 sizes.append(area)
                 headTotal += size
                 head += 1
@@ -136,6 +148,14 @@ struct TreemapLayoutEngine: Sendable {
                 }
                 let (grandchildren, grandTotal) = depth < TreemapMetrics.maxDepth && opens(child, rect, depth)
                     ? childrenBySize(child) : ([], 0)
+                // Without folders shown, a folder is a group under its children, which fill the cell
+                // it was laid out in, so every block sits one gap from its neighbours at any depth.
+                // One with nothing to lay out, empty or at the depth cap, is a plain block.
+                guard showsFolders else {
+                    append(child, rect, depth, grandchildren.isEmpty ? .file : .group, itemBranch)
+                    place(grandchildren, total: grandTotal, of: child, in: laid, depth: depth + 1, branch: itemBranch)
+                    continue
+                }
                 append(child, rect, depth, grandchildren.isEmpty ? .closedFolder : .openFolder, itemBranch)
                 let inner = TreemapRect(
                     x: rect.x + TreemapMetrics.padding,
@@ -148,7 +168,9 @@ struct TreemapLayoutEngine: Sendable {
         }
 
         /// Whether a folder lays out its children: by hand or by level, given room for them.
+        /// Without folders shown, every folder does.
         private func opens(_ folder: FileNode, _ rect: TreemapRect, _ depth: Int) -> Bool {
+            guard showsFolders else { return true }
             let (opens, minimum) = overrides[folder.id].map { ($0, TreemapMetrics.openByHand) }
                 ?? (depth < detailLevel, TreemapMetrics.openByLevel)
             return opens && rect.fits(minimum)

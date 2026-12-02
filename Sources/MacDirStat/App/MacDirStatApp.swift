@@ -74,6 +74,8 @@ struct TreemapCommands: Commands {
                 .disabled(!appState.canLessDetail)
             Button("Collapse All") { appState.collapseAll() }
                 .disabled(!appState.canCollapseAll)
+            Toggle("Show Folders", isOn: Bindable(appState).showsFolders)
+                .disabled(!appState.hasTree)
 
             Divider()
 

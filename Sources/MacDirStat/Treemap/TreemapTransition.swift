@@ -77,8 +77,9 @@ struct TreemapTransition: Sendable {
         }
 
         // Removed items go after the new item they shrink into, or first when that is the shown folder.
+        // Groups aren't drawn, so they get no entry; they stay in the indexes as ancestors.
         var removedFirst: [Entry] = [], removedAfter: [Int: [Entry]] = [:]
-        for entry in old where newIndex[Key(entry.item)] == nil {
+        for entry in old where entry.item.kind != .group && newIndex[Key(entry.item)] == nil {
             let target = nearest(entry.item.node, in: newIndex, shown: newShown) { new[$0].rect }
             let removed = Entry(item: entry.item, from: entry.rect, to: target?.rect ?? entry.rect,
                                 fromOpacity: entry.opacity, toOpacity: 0)
@@ -92,7 +93,9 @@ struct TreemapTransition: Sendable {
         var entries = removedFirst
         entries.reserveCapacity(old.count + new.count)
         for (index, item) in new.enumerated() {
-            if let match = oldIndex[Key(item)] {
+            if item.kind == .group {
+                // Not drawn; only what shrinks into it follows.
+            } else if let match = oldIndex[Key(item)] {
                 entries.append(Entry(item: item, from: old[match].rect, to: item.rect,
                                      fromOpacity: old[match].opacity, toOpacity: 1))
             } else {
