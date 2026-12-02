@@ -25,6 +25,13 @@ enum TreemapColorMode: String, CaseIterable, Sendable {
 enum SizeMetric: String, CaseIterable, Sendable {
     case fileSize = "File Size"
     case allocatedSize = "Allocated Size"
+
+    var systemImage: String {
+        switch self {
+        case .fileSize: "doc"
+        case .allocatedSize: "cylinder.split.1x2"
+        }
+    }
 }
 
 @Observable
