@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 @testable import MacDirStat
 
@@ -323,4 +324,94 @@ private func flatTree() -> FileNode {
     #expect(items.count == TreemapMetrics.maxDepth && items.dropLast().allSatisfy { $0.kind == .group })
     #expect(items.last!.node === folders[TreemapMetrics.maxDepth - 1])
     #expect(items.last!.depth == TreemapMetrics.maxDepth && items.last!.kind == .file)
+}
+
+// Opt in with a path to scan. Prints median layout times at levels 3 and 8 and without folders
+// shown, and what drilling in and out costs a transition: building it, and computing one frame.
+@Test(.enabled(if: ProcessInfo.processInfo.environment["MACDIRSTAT_BENCH_PATH"] != nil))
+func layoutBenchmark() async throws {
+    let path = try #require(ProcessInfo.processInfo.environment["MACDIRSTAT_BENCH_PATH"])
+    let root = try await scan(path)
+    let engine = TreemapLayoutEngine()
+    let bounds = TreemapRect(x: 0, y: 0, width: 1200, height: 800)
+    let clock = ContinuousClock()
+    func median(_ times: Int, _ work: () -> Void) -> Double {
+        let values = (0..<times).map { _ in clock.measure(work) }.sorted()
+        let d = values[times / 2]
+        return Double(d.components.seconds) * 1000 + Double(d.components.attoseconds) / 1e15
+    }
+
+    for (level, showsFolders) in [(3, true), (8, true), (3, false)] {
+        func lay(_ folder: FileNode) -> [TreemapItem] {
+            engine.layout(root: folder, in: bounds, sizeMetric: .allocatedSize, detailLevel: level,
+                          overrides: [:], showsFolders: showsFolders)
+        }
+        var items: [TreemapItem] = []
+        let layout = median(5) { items = lay(root) }
+        print("BENCH path=\(path) level=\(level) folders=\(showsFolders) items=\(items.count) layout_ms_median=\(layout)")
+
+        guard let folder = root.children.first(where: \.isDirectory) else { continue }
+        let inside = lay(folder)
+        for (name, old, new) in [("drill", items, inside), ("back", inside, items)] {
+            var transition = TreemapTransition(from: old, to: new)
+            let setup = median(15) { transition = TreemapTransition(from: old, to: new) }
+            var frameCount = 0
+            let frame = median(15) { frameCount = transition.frame(at: 0.5).count }
+            print("BENCH level=\(level) folders=\(showsFolders) \(name)=\(folder.name) frame_items=\(frameCount) transition_setup_ms_median=\(setup) frame_ms_median=\(frame)")
+        }
+    }
+}
+
+// Opt in with a folder to scan. Writes the treemap at level 3 in light and dark, by type and by
+// folder, without folders by type, and by type with a folder and with a file selected, as PNGs to
+// MACDIRSTAT_SNAPSHOT_OUT (default: the temporary directory) for a look by eye.
+@Test(.enabled(if: ProcessInfo.processInfo.environment["MACDIRSTAT_SNAPSHOT_PATH"] != nil))
+@MainActor func treemapSnapshots() async throws {
+    let environment = ProcessInfo.processInfo.environment
+    let root = try await scan(try #require(environment["MACDIRSTAT_SNAPSHOT_PATH"]))
+    let output = URL(fileURLWithPath: environment["MACDIRSTAT_SNAPSHOT_OUT"] ?? NSTemporaryDirectory())
+    try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+    for scheme in [ColorScheme.light, .dark] {
+        for (mode, showsFolders, selects) in [(TreemapColorMode.type, true, ""), (.folder, true, ""), (.type, false, ""),
+                                              (.type, true, "folder"), (.type, true, "file"), (.type, false, "folder")] {
+            let items = TreemapLayoutEngine().layout(root: root, in: TreemapRect(x: 0, y: 0, width: 1200, height: 800),
+                                                     sizeMetric: .allocatedSize, detailLevel: 3, overrides: [:],
+                                                     showsFolders: showsFolders)
+            // The largest open folder below the top level, or the largest file.
+            let selected = selects.isEmpty ? nil : items.filter {
+                selects == "folder" ? ($0.kind == .openFolder || $0.kind == .group) && $0.depth == 2 : $0.kind == .file
+            }.max { $0.rect.area < $1.rect.area }
+            let canvas = Canvas { context, size in
+                TreemapRenderer(items: items, zoomScale: 1, panOffset: .zero, showLabels: true,
+                                sizeMetric: .allocatedSize, colorMode: mode, contrast: .standard)
+                    .draw(in: &context, size: size)
+                if let selected {
+                    let rect = TreemapRenderer.screenRect(of: selected.rect, zoomScale: 1, panOffset: .zero, scale: 2)
+                    TreemapSelectionOverlay.draw(rect, radius: TreemapRenderer.cornerRadius(of: selected, size: rect.size),
+                                                 dim: selected.node.isDirectory ? 1 : 0, contrast: .standard,
+                                                 in: &context, size: size)
+                }
+            }
+            .frame(width: 1200, height: 800)
+            .background(Color(nsColor: .windowBackgroundColor))
+            .environment(\.colorScheme, scheme)
+            let renderer = ImageRenderer(content: canvas)
+            renderer.scale = 2
+            let image = try #require(renderer.cgImage)
+            let url = output.appendingPathComponent(
+                "treemap-\(scheme == .dark ? "dark" : "light")-\(mode.rawValue)\(showsFolders ? "" : "-flat")"
+                    + (selects.isEmpty ? "" : "-select-\(selects)") + ".png")
+            let destination = try #require(CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil))
+            CGImageDestinationAddImage(destination, image, nil)
+            #expect(CGImageDestinationFinalize(destination))
+        }
+    }
+}
+
+private func scan(_ path: String) async throws -> FileNode {
+    var scanned: FileNode?
+    for await event in FileScanner(rootPath: path).scan() {
+        if case .completed(let node) = event { scanned = node }
+    }
+    return try #require(scanned)
 }

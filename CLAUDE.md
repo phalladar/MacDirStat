@@ -12,7 +12,7 @@ swift run MacDirStat       # Run the app
 open Package.swift         # Open in Xcode
 ```
 
-No external dependencies. Run `swift test` for scanner, cloud metadata, and size-metric regression tests. The optional live File Provider test runs only when `MACDIRSTAT_CLOUD_TEST_PATH` is set. No linter configured; Swift 6 strict concurrency mode is enforced via `swiftLanguageMode(.v6)` in Package.swift.
+No external dependencies. Run `swift test` for scanner, cloud metadata, size-metric, treemap layout, transition and interaction regression tests. Env-gated tests run only when their variable is set: the live File Provider test (`MACDIRSTAT_CLOUD_TEST_PATH`), the treemap benchmark (`MACDIRSTAT_BENCH_PATH`: layout times, and transition setup and frame computation for drilling in and out, at 1200×800; run with `-c release`), and treemap snapshots (`MACDIRSTAT_SNAPSHOT_PATH`, PNGs to `MACDIRSTAT_SNAPSHOT_OUT`). No linter configured; Swift 6 strict concurrency mode is enforced via `swiftLanguageMode(.v6)` in Package.swift.
 
 CI (`.github/workflows/build.yml`) runs `swift build` on a pinned `macos-26` runner for PRs and pushes to `main`. It also runs `swift test`.
 
@@ -36,7 +36,7 @@ Scan flow: User picks folder → **ScanCoordinator** launches **FileScanner** �
 - **Treemap/**
   - `TreemapLayout.swift` — `TreemapLayoutEngine`. Squarify layout. Emits `TreemapItem`s: files, open folders as titled frames, closed folders, and "N smaller items" blocks. Folders open by `detailLevel` and room, or by hand via `folderOverrides`, to depth 32. The shown folder itself is not emitted. Without `showsFolders`, every folder opens as an undrawn `group` and only files and blocks are drawn
   - `TreemapRenderer.swift` — Canvas drawing. System category colors on the window background, graphite folder frames, rounded pixel-snapped shapes; color by type or by folder branch
-  - `TreemapView.swift` — Hit testing; click opens a closed folder in place, ▾ closes, double click drills in; hover and context menu
+  - `TreemapView.swift` — Hit testing; click opens a closed folder in place, ▾ closes, double click drills in; hover and context menu; VoiceOver elements
   - `TreemapTransition.swift` — 250 ms move and fade between layouts on open, close and navigation
   - `TreemapSelection.swift` — selection overlay: accent ring and shadow, a scrim outside a selected folder; travels between items of one layout
   - `TreemapTooltip.swift` — hover card: size, path, folder makeup
